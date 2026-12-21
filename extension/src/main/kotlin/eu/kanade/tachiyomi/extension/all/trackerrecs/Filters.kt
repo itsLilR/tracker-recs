@@ -39,15 +39,17 @@ internal class MinRatingFilter : Filter.Select<String>(
     0,
 )
 
-internal class ContentFilter : Filter.Group<Check>(
-    "Content rating (18+)",
-    listOf(
-        Check("safe", "Safe", true),
-        Check("suggestive", "Suggestive", true),
-        // Only shown when NSFW is on in settings, so 18+ is included by default there
-        Check("erotica", "Erotica", true),
-        Check("pornographic", "Pornographic", true),
-    ),
+private val RATING_NAMES = mapOf(
+    "safe" to "Safe",
+    "suggestive" to "Suggestive",
+    "erotica" to "Erotica",
+    "pornographic" to "Pornographic",
+)
+
+/** Only the ratings the content setting allows, all ticked. */
+internal class ContentFilter(allowed: List<String>) : Filter.Group<Check>(
+    "Content rating",
+    allowed.map { Check(it, RATING_NAMES[it] ?: it, true) },
 )
 
 internal class HideListedFilter(state: Boolean) : Filter.CheckBox("Hide titles already on my lists", state)
@@ -62,11 +64,11 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         add(Filter.Separator())
         add(TypeFilter())
         add(StatusFilter())
-        add(GenreFilter(settings.nsfw))
+        add(GenreFilter("pornographic" in settings.allowedRatings))
         add(YearFrom())
         add(YearTo())
         add(MinRatingFilter())
-        if (settings.nsfw) add(ContentFilter())
+        if (settings.allowedRatings.size > 1) add(ContentFilter(settings.allowedRatings))
         add(Filter.Separator())
         add(HideListedFilter(settings.hideListed))
         add(UseMangaBakaFilter())
@@ -94,7 +96,7 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
             is YearTo -> q = q.copy(yearTo = f.state.trim().toIntOrNull())
             is MinRatingFilter -> q = q.copy(minRating = RATINGS[f.state])
             is ContentFilter -> q = q.copy(
-                contentRatings = f.state.filter { it.state }.map { it.value }.ifEmpty { SAFE_RATINGS },
+                contentRatings = f.state.filter { it.state }.map { it.value },
             )
             is HideListedFilter -> q = q.copy(hideListed = f.state)
             is UseMangaBakaFilter -> q = q.copy(useMangaBaka = f.state)
@@ -104,12 +106,13 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
     }
     // Opening the filter sheet without choosing a list: "For you" if nothing was typed, else search.
     if (!modeTouched) q = q.copy(mode = if (q.text.isBlank()) defaultMode else ListMode.SEARCH)
-    if (!settings.nsfw) q = q.copy(contentRatings = SAFE_RATINGS)
+    // Never outside the content setting; nothing ticked = everything it allows
+    q = q.copy(contentRatings = q.contentRatings.filter { it in settings.allowedRatings }.ifEmpty { settings.allowedRatings })
     return q
 }
 
 internal fun defaultQuery(settings: Settings, mode: ListMode) = Query(
     mode = mode,
-    contentRatings = if (settings.nsfw) ALL_RATINGS else SAFE_RATINGS,
+    contentRatings = settings.allowedRatings,
     hideListed = settings.hideListed,
 )

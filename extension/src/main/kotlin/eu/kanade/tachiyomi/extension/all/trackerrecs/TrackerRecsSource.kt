@@ -41,11 +41,13 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val aniListUser get() = prefs.getString(KEY_ANILIST_USER, "").orEmpty().trim()
         override val useMangaBaka get() = prefs.getBoolean(KEY_USE_MB, true)
         override val useAniList get() = prefs.getBoolean(KEY_USE_AL, true)
-        override val nsfw get() = prefs.getBoolean(KEY_NSFW, false)
+        override val allowedRatings get() = contentMode().ratings
         override val titleLanguage get() = prefs.getString(KEY_TITLE_LANG, "en") ?: "en"
         override val hideListed get() = prefs.getBoolean(KEY_HIDE_LISTED, true)
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
     }
+
+    private fun contentMode(): ContentMode = ContentMode.of(prefs.getString(KEY_CONTENT, null))
 
     private val mangaBaka by lazy { MangaBaka(Http({ client }, minIntervalMs = 400, name = "MangaBaka"), settings) }
     private val aniList by lazy { AniList(Http({ client }, minIntervalMs = 800, name = "AniList"), settings) }
@@ -234,11 +236,13 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             setOnPreferenceChangeListener(clear)
         }.also(screen::addPreference)
 
-        SwitchPreferenceCompat(ctx).apply {
-            key = KEY_NSFW
-            title = "Show NSFW (18+)"
-            summary = "Adds erotica / pornographic titles and 18+ genres to the filters"
-            setDefaultValue(false)
+        ListPreference(ctx).apply {
+            key = KEY_CONTENT
+            title = "Content"
+            entries = ContentMode.values().map { it.label }.toTypedArray()
+            entryValues = ContentMode.values().map { it.key }.toTypedArray()
+            setDefaultValue(contentMode().key)
+            summary = "%s"
             setOnPreferenceChangeListener(clear)
         }.also(screen::addPreference)
 
@@ -271,7 +275,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_ANILIST_USER = "anilist_user"
         private const val KEY_USE_MB = "use_mangabaka"
         private const val KEY_USE_AL = "use_anilist"
-        private const val KEY_NSFW = "show_nsfw"
+        private const val KEY_CONTENT = "content_mode"
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"

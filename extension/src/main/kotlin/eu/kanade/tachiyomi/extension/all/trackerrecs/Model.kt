@@ -69,7 +69,7 @@ class Rec(
 
 /**
  * A genre in the filter. MangaBaka filters by tag id; AniList candidates are matched by name
- * against their genres + tags. [nsfw] genres only appear when NSFW is on.
+ * against their genres + tags. [nsfw] genres only appear when pornographic titles are allowed.
  */
 class Genre(val name: String, val mbTagId: Int, val aniList: Set<String>, val nsfw: Boolean = false)
 
@@ -107,9 +107,9 @@ val GENRES = listOf(
     Genre("Shoujo", 40, setOf("Shoujo")),
     Genre("Josei", 43, setOf("Josei")),
     Genre("Ecchi", 21, setOf("Ecchi")),
-    Genre("Smut", 41, setOf("Smut"), nsfw = true),
+    Genre("Smut", 41, setOf("Smut")),
     Genre("Hentai", 10, setOf("Hentai"), nsfw = true),
-    Genre("Adult", 46, setOf("Adult"), nsfw = true),
+    Genre("Adult", 46, setOf("Adult")),
 )
 
 val TYPES = listOf(
@@ -130,4 +130,15 @@ val STATUSES = listOf(
 )
 
 val SAFE_RATINGS = listOf("safe", "suggestive")
+
+/** The content setting: which content ratings ever show up. */
+enum class ContentMode(val key: String, val label: String, val ratings: List<String>) {
+    SFW("sfw", "SFW (safe, suggestive, erotica)", listOf("safe", "suggestive", "erotica")),
+    NSFW("nsfw", "NSFW only (pornographic)", listOf("pornographic")),
+    ;
+
+    companion object {
+        fun of(key: String?) = values().firstOrNull { it.key == key } ?: SFW
+    }
+}
 val ALL_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")

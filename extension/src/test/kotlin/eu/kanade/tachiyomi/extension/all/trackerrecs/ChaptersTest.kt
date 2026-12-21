@@ -37,7 +37,7 @@ class ChaptersTest {
         assumeTrue(System.getenv("LIVE_API") == "1")
         val settings = object : Settings {
             override val mangaBakaToken = ""; override val aniListUser = ""; override val useMangaBaka = true
-            override val useAniList = true; override val nsfw = false; override val titleLanguage = "en"
+            override val useAniList = true; override val allowedRatings = ContentMode.SFW.ratings; override val titleLanguage = "en"
             override val hideListed = false; override val seedCount = 25
         }
         val c = OkHttpClient()

@@ -73,7 +73,8 @@ interface Settings {
     val aniListUser: String
     val useMangaBaka: Boolean
     val useAniList: Boolean
-    val nsfw: Boolean
+    /** Content ratings allowed by the content setting; see [ContentMode]. */
+    val allowedRatings: List<String>
     val titleLanguage: String // "en" | "romaji" | "native"
     val hideListed: Boolean
     val seedCount: Int

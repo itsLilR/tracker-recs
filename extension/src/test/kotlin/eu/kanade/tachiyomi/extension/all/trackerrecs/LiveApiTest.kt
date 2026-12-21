@@ -16,7 +16,7 @@ class LiveApiTest {
         override val aniListUser = System.getenv("ANILIST_USER").orEmpty()
         override val useMangaBaka = true
         override val useAniList = true
-        override val nsfw = false
+        override val allowedRatings = ContentMode.SFW.ratings
         override val titleLanguage = "en"
         override val hideListed = true
         override val seedCount = 25
