@@ -1,0 +1,19 @@
+@file:Suppress("PropertyName")
+
+package eu.kanade.tachiyomi.source.model
+
+import kotlinx.serialization.json.JsonObject
+import java.io.Serializable
+
+interface SChapter : Serializable {
+    var url: String
+    var name: String
+    var chapter_number: Float
+    var scanlator: String?
+    var date_upload: Long
+    var memo: JsonObject
+
+    companion object {
+        fun create(): SChapter = throw Exception("Stub!")
+    }
+}

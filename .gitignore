@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Signing secrets: never commit
+*.jks
+*.keystore
+signing.properties
+# Local test token
+secrets/

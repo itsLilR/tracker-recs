@@ -1,0 +1,13 @@
+name: App compatibility
+# Weekly: fails (GitHub emails you) if Mihon / Komikku / SY / Yokai stop accepting this extension's
+# lib version, or Mihon's unreleased main branch is about to. Then see stub/README.md.
+on:
+  schedule: [{ cron: "17 6 * * 1" }]
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/check-compat.sh
+        env: { GH_TOKEN: "${{ github.token }}" }

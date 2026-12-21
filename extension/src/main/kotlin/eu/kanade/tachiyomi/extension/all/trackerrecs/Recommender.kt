@@ -1,0 +1,212 @@
+package eu.kanade.tachiyomi.extension.all.trackerrecs
+
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ln
+
+/**
+ * Combines MangaBaka's personal "For You" with AniList's community recommendations.
+ *
+ * Ranking uses only community data, never the user's own scores:
+ *  - MangaBaka: position in its For You list (taste profile + co-reads)
+ *  - AniList:   for each title you're reading / have read (recent ones count more), the community
+ *               recommendations with their vote counts
+ *  - bonus when both trackers suggest the same title
+ *  - multiplied by the community rating (MangaBaka meta rating, else AniList average)
+ */
+internal class Recommender(
+    private val mb: MangaBaka,
+    private val al: AniList,
+    private val settings: Settings,
+) {
+    class Result(val recs: List<Rec>)
+
+    private val results = ConcurrentHashMap<Query, Pair<Long, Result>>()
+    private var mbLibrary: Pair<Long, List<MangaBaka.LibEntry>>? = null
+    private var alList: Pair<Long, List<AniList.Entry>>? = null
+
+    /** Why each title was recommended, shown in its description. Keyed by SManga url. */
+    val why = ConcurrentHashMap<String, String>()
+
+    fun clearCache() {
+        results.clear()
+        mbLibrary = null
+        alList = null
+    }
+
+    // ------------------------------------------------------------------ entry points
+
+    fun page(q: Query, page: Int, pageSize: Int = 30): Pair<List<Rec>, Boolean> {
+        val all = when (q.mode) {
+            ListMode.FOR_YOU -> cached(q) { forYou(q) }
+            ListMode.SIMILAR -> cached(q) { similar(q) }
+            ListMode.RISING -> cached(q) { Result(mb.discover("rising", q).filter(q::matches)) }
+            ListMode.HIDDEN_GEMS -> cached(q) { Result(mb.discover("hidden-gems", q).filter(q::matches)) }
+            else -> {
+                val p = mb.search(q, page, sortFor(q))
+                return p.recs to p.hasNext
+            }
+        }.recs
+        val from = (page - 1) * pageSize
+        return all.drop(from).take(pageSize) to (from + pageSize < all.size)
+    }
+
+    private fun sortFor(q: Query) = when (q.mode) {
+        ListMode.TRENDING_7D -> "trending_7d"
+        ListMode.TRENDING_30D -> "trending_30d"
+        ListMode.TOP_RATED -> "score_desc"
+        ListMode.POPULAR -> "popularity_asc"
+        ListMode.NEWEST -> "published_start_date_desc"
+        else -> if (q.text.isBlank() && q.sort == "relevance_desc") "score_desc" else q.sort
+    }
+
+    private inline fun cached(q: Query, compute: () -> Result): Result {
+        results[q]?.let { (t, r) -> if (System.currentTimeMillis() - t < CACHE_MS) return r }
+        return compute().also { results[q] = System.currentTimeMillis() to it }
+    }
+
+    // ------------------------------------------------------------------ For you
+
+    private fun forYou(q: Query): Result {
+        val useMb = q.useMangaBaka && settings.useMangaBaka && settings.mangaBakaToken.isNotBlank()
+        val useAl = q.useAniList && settings.useAniList && settings.aniListUser.isNotBlank()
+        if (!useMb && !useAl) {
+            throw ApiException(
+                "Add your MangaBaka token and/or AniList username in this extension's settings " +
+                    "(Browse → Extensions → Tracker Recs → ⚙), or pick another list in Filter.",
+            )
+        }
+        val pool = Pool()
+        val errors = ArrayList<Throwable>()
+
+        if (useMb) {
+            runCatching {
+                if (q.hideListed) pool.excludeLibrary()
+                mb.forYou(settings.mangaBakaToken, q).recs.forEach(pool::add)
+            }.onFailure { errors += it }
+        }
+        if (useAl) {
+            runCatching {
+                val list = aniListEntries()
+                if (q.hideListed) list.forEach { pool.excludeAl += it.mediaId }
+                val seeds = list.filter { it.status in SEED_STATUSES }
+                    .sortedByDescending { it.updatedAt }
+                    .take(settings.seedCount)
+                addAniListRecs(pool, seeds.map { it.mediaId to it.title })
+            }.onFailure { errors += it }
+        }
+        if (pool.isEmpty() && errors.isNotEmpty()) throw errors.first()
+        return Result(pool.ranked(q, bothActive = useMb && useAl))
+    }
+
+    // ------------------------------------------------------------------ Similar to one title
+
+    private fun similar(q: Query): Result {
+        if (q.text.isBlank()) throw ApiException("Type a title in the search box to find similar series.")
+        val seed = mb.findByTitle(q.text) ?: throw ApiException("No series found for \"${q.text}\".")
+        val pool = Pool()
+        seed.mbId?.let { pool.excludeMb += it }
+        seed.alId?.let { pool.excludeAl += it }
+        if (q.hideListed) runCatching { pool.excludeLibrary() }
+
+        val useMb = q.useMangaBaka && settings.useMangaBaka
+        val useAl = q.useAniList && settings.useAniList && seed.alId != null
+        if (useMb) seed.mbId?.let { id -> mb.related(id, q).forEach { it.because += seed.title; pool.add(it) } }
+        if (useAl) runCatching { addAniListRecs(pool, listOf(seed.alId!! to seed.title)) }
+        return Result(pool.ranked(q, bothActive = useMb && useAl))
+    }
+
+    private fun addAniListRecs(pool: Pool, seeds: List<Pair<Int, String>>) {
+        if (seeds.isEmpty()) return
+        val titles = seeds.toMap()
+        val rank = seeds.mapIndexed { i, (id, _) -> id to i }.toMap()
+        al.recommendations(seeds.map { it.first }).forEach { s ->
+            // Most recently updated seeds weigh 1.0, the oldest 0.5
+            val w = 1.0 - 0.5 * (rank[s.seedId] ?: 0) / seeds.size.coerceAtLeast(1)
+            s.recs.forEach { (votes, r) ->
+                if (votes <= 0) return@forEach
+                r.alRaw = w * ln(1.0 + votes)
+                r.alVotes = votes
+                titles[s.seedId]?.takeIf { it.isNotBlank() }?.let { r.because += it }
+                r.reasons += "AniList community recs"
+                pool.add(r)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun aniListEntries(): List<AniList.Entry> {
+        alList?.let { (t, l) -> if (System.currentTimeMillis() - t < CACHE_MS) return l }
+        return al.userList(settings.aniListUser.trim()).also { alList = System.currentTimeMillis() to it }
+    }
+
+    private fun mangaBakaLibrary(): List<MangaBaka.LibEntry> {
+        mbLibrary?.let { (t, l) -> if (System.currentTimeMillis() - t < CACHE_MS) return l }
+        return mb.library(settings.mangaBakaToken).also { mbLibrary = System.currentTimeMillis() to it }
+    }
+
+    /** Candidates merged by AniList id / MangaBaka id, so one title from both trackers is one entry. */
+    private inner class Pool {
+        private val byKey = LinkedHashMap<String, Rec>()
+        private val mbIndex = HashMap<Int, Rec>()
+        private val alIndex = HashMap<Int, Rec>()
+        val excludeMb = HashSet<Int>()
+        val excludeAl = HashSet<Int>()
+
+        fun isEmpty() = byKey.isEmpty()
+
+        fun excludeLibrary() {
+            if (settings.useMangaBaka && settings.mangaBakaToken.isNotBlank()) {
+                mangaBakaLibrary().forEach { e -> excludeMb += e.mbId; e.alId?.let { excludeAl += it } }
+            }
+            if (settings.useAniList && settings.aniListUser.isNotBlank()) {
+                runCatching { aniListEntries().forEach { excludeAl += it.mediaId } }
+            }
+        }
+
+        fun add(r: Rec) {
+            val existing = r.alId?.let { alIndex[it] } ?: r.mbId?.let { mbIndex[it] }
+            if (existing != null) {
+                // Prefer the MangaBaka record's metadata, but keep both trackers' signals
+                existing.mergeFrom(r)
+                index(existing)
+                return
+            }
+            byKey[r.key] = r
+            index(r)
+        }
+
+        private fun index(r: Rec) {
+            r.alId?.let { alIndex[it] = r }
+            r.mbId?.let { mbIndex[it] = r }
+        }
+
+        fun ranked(q: Query, bothActive: Boolean): List<Rec> {
+            val unique = byKey.values.distinct()
+                .filterNot { r -> (r.mbId != null && r.mbId in excludeMb) || (r.alId != null && r.alId in excludeAl) }
+                .filter(q::matches)
+            val maxAl = unique.maxOfOrNull { it.alRaw }?.takeIf { it > 0 } ?: 1.0
+            val (wMb, wAl) = if (bothActive) 0.5 to 0.5 else 1.0 to 1.0
+            unique.forEach { r ->
+                val mbPart = r.mbScore
+                val alPart = r.alRaw / maxAl
+                var base = wMb * mbPart + wAl * alPart
+                if (mbPart > 0 && alPart > 0) base += 0.2
+                val community = (r.rating ?: r.alRating ?: 60.0) / 100.0
+                r.score = base * (0.55 + 0.45 * community)
+            }
+            return unique.sortedByDescending { it.score }.onEach { why[it.url] = describe(it) }
+        }
+    }
+
+    private fun describe(r: Rec): String = buildString {
+        append(r.reasons.joinToString(" + "))
+        if (r.because.isNotEmpty()) append("\nBecause you read: ").append(r.because.take(4).joinToString(", "))
+        if (r.alVotes > 0) append("\nAniList recommendation votes: ").append(r.alVotes)
+    }
+
+    companion object {
+        private const val CACHE_MS = 30 * 60 * 1000L
+        private val SEED_STATUSES = setOf("CURRENT", "COMPLETED", "REPEATING")
+    }
+}

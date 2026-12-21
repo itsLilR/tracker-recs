@@ -1,0 +1,261 @@
+package eu.kanade.tachiyomi.extension.all.trackerrecs
+
+import android.app.Application
+import android.content.SharedPreferences
+import android.text.InputType
+import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
+import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
+import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.model.FilterList
+import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.source.model.SChapter
+import eu.kanade.tachiyomi.source.model.SManga
+import eu.kanade.tachiyomi.source.model.SMangaUpdate
+import eu.kanade.tachiyomi.source.model.UpdateStrategy
+import eu.kanade.tachiyomi.source.online.HttpSource
+
+/**
+ * The only class the app talks to (besides Filters.kt). Everything else is plain Kotlin over
+ * OkHttp + org.json, so a new extensions-lib version should only ever need changes here.
+ *
+ * Uses the tachiyomix 1.6 suspend API only; see stub/README.md.
+ */
+class TrackerRecsSource : HttpSource(), ConfigurableSource {
+
+    override val name = "Tracker Recs"
+    override val lang = "all"
+    override val baseUrl = "https://mangabaka.org"
+    override val supportsLatest = true
+
+    private val prefs: SharedPreferences by lazy {
+        // The app stores source settings in "source_<id>". Looked up through the framework rather
+        // than the app's DI container, which has changed between app versions.
+        appContext().getSharedPreferences("source_$id", 0)
+    }
+
+    private val settings = object : Settings {
+        override val mangaBakaToken get() = prefs.getString(KEY_TOKEN, "").orEmpty().trim()
+        override val aniListUser get() = prefs.getString(KEY_ANILIST_USER, "").orEmpty().trim()
+        override val useMangaBaka get() = prefs.getBoolean(KEY_USE_MB, true)
+        override val useAniList get() = prefs.getBoolean(KEY_USE_AL, true)
+        override val nsfw get() = prefs.getBoolean(KEY_NSFW, false)
+        override val titleLanguage get() = prefs.getString(KEY_TITLE_LANG, "en") ?: "en"
+        override val hideListed get() = prefs.getBoolean(KEY_HIDE_LISTED, true)
+        override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
+    }
+
+    private val mangaBaka by lazy { MangaBaka(Http({ client }, minIntervalMs = 400, name = "MangaBaka"), settings) }
+    private val aniList by lazy { AniList(Http({ client }, minIntervalMs = 800, name = "AniList"), settings) }
+    private val recommender by lazy { Recommender(mangaBaka, aniList, settings) }
+
+    // ------------------------------------------------------------------ browse
+
+    override suspend fun getPopularManga(page: Int): MangasPage =
+        list(defaultQuery(settings, ListMode.FOR_YOU), page)
+
+    override suspend fun getLatestUpdates(page: Int): MangasPage =
+        list(defaultQuery(settings, ListMode.TRENDING_7D), page)
+
+    override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
+        val f = if (filters.isEmpty()) getFilterList() else filters
+        return list(f.toQuery(query, settings, ListMode.FOR_YOU), page)
+    }
+
+    override fun getFilterList(): FilterList = buildFilters(settings)
+
+    private suspend fun list(q: Query, page: Int): MangasPage = io {
+        val (recs, hasNext) = recommender.page(q, page)
+        MangasPage(recs.map { it.toSManga() }, hasNext)
+    }
+
+    // ------------------------------------------------------------------ details
+
+    override suspend fun getMangaUpdate(
+        manga: SManga,
+        chapters: List<SChapter>,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+    ): SMangaUpdate {
+        val details = if (fetchDetails) io { details(manga.url).toDetailsSManga(manga.url) } else manga
+        // A recommendations source has nothing to read: find the title in a reading source instead.
+        return SMangaUpdate(details, emptyList())
+    }
+
+    private fun details(url: String): Rec {
+        val id = url.substringAfterLast('/').toInt()
+        return if (url.startsWith("/al/")) {
+            aniList.media(id).also { r ->
+                mangaBaka.byAniList(id)?.let { m ->
+                    r.rating = m.rating ?: r.rating
+                    r.mbId = m.mbId
+                }
+            }
+        } else {
+            mangaBaka.series(id)
+        }
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> =
+        throw UnsupportedOperationException("Tracker Recs only recommends titles. Find this one in a reading source to read it.")
+
+    override fun getMangaUrl(manga: SManga): String {
+        val id = manga.url.substringAfterLast('/')
+        return if (manga.url.startsWith("/al/")) "https://anilist.co/manga/$id" else "$baseUrl/manga/$id"
+    }
+
+    override fun getChapterUrl(chapter: SChapter): String = baseUrl
+
+    // ------------------------------------------------------------------ mapping
+
+    private fun Rec.toSManga(): SManga = SManga.create().also {
+        it.url = url
+        it.title = title.ifBlank { "Untitled" }
+        it.thumbnail_url = cover
+    }
+
+    private fun Rec.toDetailsSManga(originalUrl: String): SManga = SManga.create().also {
+        it.url = originalUrl
+        it.title = title.ifBlank { "Untitled" }
+        it.thumbnail_url = cover
+        it.author = authors.joinToString().ifBlank { null }
+        it.artist = artists.joinToString().ifBlank { null }
+        it.genre = genres.joinToString().ifBlank { null }
+        it.status = when (status) {
+            "releasing", "upcoming" -> SManga.ONGOING
+            "completed" -> SManga.COMPLETED
+            "cancelled" -> SManga.CANCELLED
+            "hiatus" -> SManga.ON_HIATUS
+            else -> SManga.UNKNOWN
+        }
+        it.description = describe(this, originalUrl)
+        // No chapters to update, so don't keep hitting the APIs during library updates
+        it.update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+        it.initialized = true
+    }
+
+    private fun describe(r: Rec, url: String): String = buildString {
+        val rating = r.rating?.let { "★ ${it.toInt()}/100 community rating" }
+        val al = r.alRating?.takeIf { r.rating == null || it.toInt() != r.rating?.toInt() }?.let { "AniList ${it.toInt()}%" }
+        listOfNotNull(rating, al).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { appendLine(it) }
+        listOfNotNull(
+            r.type?.let { t -> TYPES.firstOrNull { it.first == t }?.second ?: t },
+            r.year?.toString(),
+            r.status?.replaceFirstChar { it.uppercase() },
+            r.chapters?.let { "$it ch" },
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { appendLine(it) }
+        recommender.why[url]?.let { appendLine(it) }
+        if (r.altTitles.isNotEmpty()) appendLine("Also known as: " + r.altTitles.take(6).joinToString(" / "))
+        appendLine()
+        r.description?.trim()?.let { appendLine(it).appendLine() }
+        append("To read it: long-press the title to copy it, then search in Browse → Global search, or add it to your library and use Migrate.")
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        val ctx = screen.context
+        val clear = androidx.preference.Preference.OnPreferenceChangeListener { _, _ ->
+            recommender.clearCache()
+            true
+        }
+
+        EditTextPreference(ctx).apply {
+            key = KEY_TOKEN
+            title = "MangaBaka personal access token"
+            summary = tokenSummary(prefs.getString(KEY_TOKEN, "").orEmpty())
+            dialogTitle = "MangaBaka token"
+            dialogMessage = "mangabaka.org → Settings → Developer → Personal access tokens → New token. " +
+                "Starts with mb-. Stored only on this phone. Tokens expire after a year."
+            setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+            setOnPreferenceChangeListener { p, v ->
+                p.summary = tokenSummary(v as String)
+                recommender.clearCache()
+                true
+            }
+        }.also(screen::addPreference)
+
+        EditTextPreference(ctx).apply {
+            key = KEY_ANILIST_USER
+            title = "AniList username"
+            summary = prefs.getString(KEY_ANILIST_USER, "").orEmpty().ifBlank { "Not set (profile must be public)" }
+            dialogTitle = "AniList username"
+            setOnPreferenceChangeListener { p, v ->
+                p.summary = (v as String).trim().ifBlank { "Not set (profile must be public)" }
+                recommender.clearCache()
+                true
+            }
+        }.also(screen::addPreference)
+
+        SwitchPreferenceCompat(ctx).apply {
+            key = KEY_USE_MB
+            title = "Use MangaBaka"
+            summary = "Personal For You picks, similar titles and readers-also-like"
+            setDefaultValue(true)
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        SwitchPreferenceCompat(ctx).apply {
+            key = KEY_USE_AL
+            title = "Use AniList"
+            summary = "Community recommendations for what you're reading and have read"
+            setDefaultValue(true)
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        SwitchPreferenceCompat(ctx).apply {
+            key = KEY_HIDE_LISTED
+            title = "Hide titles already on my lists"
+            summary = "Anything on your MangaBaka or AniList list, whatever its status"
+            setDefaultValue(true)
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        SwitchPreferenceCompat(ctx).apply {
+            key = KEY_NSFW
+            title = "Show NSFW (18+)"
+            summary = "Adds erotica / pornographic titles and 18+ genres to the filters"
+            setDefaultValue(false)
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        ListPreference(ctx).apply {
+            key = KEY_TITLE_LANG
+            title = "Title language"
+            entries = arrayOf("English", "Romaji", "Native")
+            entryValues = arrayOf("en", "romaji", "native")
+            setDefaultValue("en")
+            summary = "%s"
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        ListPreference(ctx).apply {
+            key = KEY_SEEDS
+            title = "AniList: how many of your titles to base picks on"
+            entries = arrayOf("25 most recent", "50 most recent", "100 most recent")
+            entryValues = arrayOf("25", "50", "100")
+            setDefaultValue("50")
+            summary = "%s"
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+    }
+
+    private fun tokenSummary(token: String) =
+        if (token.isBlank()) "Not set" else "Set ✓"
+
+    companion object {
+        private const val KEY_TOKEN = "mangabaka_token"
+        private const val KEY_ANILIST_USER = "anilist_user"
+        private const val KEY_USE_MB = "use_mangabaka"
+        private const val KEY_USE_AL = "use_anilist"
+        private const val KEY_NSFW = "show_nsfw"
+        private const val KEY_TITLE_LANG = "title_language"
+        private const val KEY_HIDE_LISTED = "hide_listed"
+        private const val KEY_SEEDS = "anilist_seeds"
+
+        private fun appContext(): Application =
+            Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as Application
+    }
+}
