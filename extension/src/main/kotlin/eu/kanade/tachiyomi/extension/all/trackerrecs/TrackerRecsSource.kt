@@ -151,8 +151,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             else -> SManga.UNKNOWN
         }
         it.description = describe(this, originalUrl)
-        // No chapters to update, so don't keep hitting the APIs during library updates
-        it.update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
+        // Library updates refresh the placeholder chapters (new releases show up)
+        it.update_strategy = UpdateStrategy.ALWAYS_UPDATE
         it.initialized = true
     }
 
