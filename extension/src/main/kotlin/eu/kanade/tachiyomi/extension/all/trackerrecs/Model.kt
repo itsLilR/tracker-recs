@@ -21,6 +21,9 @@ class Rec(
     var artists: List<String> = emptyList(),
     var description: String? = null,
     var chapters: Int? = null,
+    var muId: String? = null, // MangaUpdates series id (base36)
+    var startDate: String? = null,
+    var endDate: String? = null,
 ) {
     /** Candidates are merged on the AniList id when known, so the same title from both trackers counts once. */
     val key: String get() = alId?.let { "al:$it" } ?: "mb:$mbId"
@@ -53,6 +56,9 @@ class Rec(
         }
         if (authors.isEmpty()) authors = o.authors
         if (chapters == null) chapters = o.chapters
+        if (muId == null) muId = o.muId
+        if (startDate == null) startDate = o.startDate
+        if (endDate == null) endDate = o.endDate
         mbScore = maxOf(mbScore, o.mbScore)
         alRaw += o.alRaw
         alVotes += o.alVotes

@@ -161,6 +161,9 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         artists = o.arr("artists").strings()
         description = o.str("description")
         chapters = o.int("total_chapters")
+        muId = o.obj("source")?.obj("manga_updates")?.str("id")
+        startDate = o.obj("published")?.str("start_date")
+        endDate = o.obj("published")?.str("end_date")
         val tags = o.arr("tags").objects()
         if (full || tags.isNotEmpty()) {
             genres = tags.filter { it.optBoolean("is_genre") || GENRE_NAMES.contains(it.str("name")) }

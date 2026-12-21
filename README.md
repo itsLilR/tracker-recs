@@ -8,6 +8,7 @@ normal source (global search or Migrate).
 * **AniList** – community recommendations for what you're reading and have read
 * Both are merged: a title suggested by both ranks higher
 * Ranking uses the trackers' **community rating**, never your own scores
+* Placeholder chapters (real numbers and release dates from MangaUpdates where known), so a title in your library can be migrated to a real source with read progress matched by chapter number
 * Filters: list, sort, type, status, genres (include/exclude), release years, minimum rating,
   content rating, hide titles already on your lists; NSFW is off unless enabled in settings
 
@@ -28,6 +29,10 @@ else is plain Kotlin + OkHttp + org.json. The stub in `stub/` mirrors the exact 
 unreleased `main`), failing early so there is time to move. How to move: `stub/README.md`.
 
 Run `bash scripts/check-compat.sh` locally for the same check.
+
+## Publishing an update
+`bash scripts/publish-repo.sh` builds the signed APK and pushes it to the `repo` branch (the store). Bump `extVersion` first.
+Store link for the apps: `https://raw.githubusercontent.com/lilrajoo/tracker-recs/repo/index.min.json`
 
 ## Build
 `./gradlew :extension:assembleRelease` (JDK 17+). Release signing reads `signing.properties`

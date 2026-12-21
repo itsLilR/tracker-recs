@@ -49,6 +49,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
     private val mangaBaka by lazy { MangaBaka(Http({ client }, minIntervalMs = 400, name = "MangaBaka"), settings) }
     private val aniList by lazy { AniList(Http({ client }, minIntervalMs = 800, name = "AniList"), settings) }
+    private val mangaUpdates by lazy { MangaUpdates(Http({ client }, minIntervalMs = 1000, name = "MangaUpdates")) }
     private val recommender by lazy { Recommender(mangaBaka, aniList, settings) }
 
     // ------------------------------------------------------------------ browse
@@ -79,23 +80,41 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val details = if (fetchDetails) io { details(manga.url).toDetailsSManga(manga.url) } else manga
-        // A recommendations source has nothing to read: find the title in a reading source instead.
-        return SMangaUpdate(details, emptyList())
+        if (!fetchDetails && !fetchChapters) return SMangaUpdate(manga, chapters)
+        return io {
+            val rec = details(manga.url)
+            SMangaUpdate(
+                if (fetchDetails) rec.toDetailsSManga(manga.url) else manga,
+                if (fetchChapters) placeholderChapters(manga.url, rec) else chapters,
+            )
+        }
+    }
+
+    /**
+     * Nothing here is readable. The chapters are placeholders (real numbers and release dates
+     * where MangaUpdates knows them) so the title can be migrated to a real source with read
+     * progress lined up by chapter number.
+     */
+    private fun placeholderChapters(mangaUrl: String, rec: Rec): List<SChapter> {
+        val known = rec.muId?.let { id -> runCatching { mangaUpdates.releases(id) }.getOrNull() }.orEmpty()
+        return ChapterPlan.build(rec, known).map { p ->
+            SChapter.create().also {
+                it.url = "$mangaUrl/c/${p.number}"
+                it.name = ChapterPlan.name(p.number)
+                it.chapter_number = p.number
+                it.date_upload = p.date
+                it.scanlator = p.note
+            }
+        }
     }
 
     private fun details(url: String): Rec {
         val id = url.substringAfterLast('/').toInt()
-        return if (url.startsWith("/al/")) {
-            aniList.media(id).also { r ->
-                mangaBaka.byAniList(id)?.let { m ->
-                    r.rating = m.rating ?: r.rating
-                    r.mbId = m.mbId
-                }
-            }
-        } else {
-            mangaBaka.series(id)
-        }
+        if (!url.startsWith("/al/")) return mangaBaka.series(id)
+        val al = aniList.media(id)
+        // Prefer MangaBaka's record (chapter count, dates, MangaUpdates link) when it knows the title
+        val mbId = mangaBaka.byAniList(id)?.mbId ?: return al
+        return runCatching { mangaBaka.series(mbId).also { it.mergeFrom(al) } }.getOrDefault(al)
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> =
@@ -106,7 +125,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         return if (manga.url.startsWith("/al/")) "https://anilist.co/manga/$id" else "$baseUrl/manga/$id"
     }
 
-    override fun getChapterUrl(chapter: SChapter): String = baseUrl
+    override fun getChapterUrl(chapter: SChapter): String =
+        getMangaUrl(SManga.create().also { it.url = chapter.url.substringBefore("/c/") })
 
     // ------------------------------------------------------------------ mapping
 
@@ -150,7 +170,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         if (r.altTitles.isNotEmpty()) appendLine("Also known as: " + r.altTitles.take(6).joinToString(" / "))
         appendLine()
         r.description?.trim()?.let { appendLine(it).appendLine() }
-        append("To read it: long-press the title to copy it, then search in Browse → Global search, or add it to your library and use Migrate.")
+        append("Chapters here are placeholders (numbers and dates from MangaUpdates where known) and can't be read. ")
+        append("Add the title to your library, then use Migrate to move it to a real source; read progress carries over by chapter number.")
     }
 
     // ------------------------------------------------------------------ settings
