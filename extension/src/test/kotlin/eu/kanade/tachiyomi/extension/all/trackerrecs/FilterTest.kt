@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.trackerrecs
 
+import eu.kanade.tachiyomi.source.model.Filter
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,13 +85,47 @@ class FilterTest {
         val nsfw = offered(true)
         assertTrue(GENRES.filter { it.kind == GenreKind.NSFW }.none { it.name in sfw })
         assertTrue(GENRES.filter { it.kind == GenreKind.MATURE }.none { it.name in nsfw })
-        assertTrue("Hentai" in nsfw && "Ecchi" in sfw && "Romance" in sfw && "Romance" in nsfw)
+        assertTrue("Femdom" in nsfw && "Ecchi" in sfw && "Romance" in sfw && "Romance" in nsfw)
         // Every filter list the app would really show
         for (m in ContentMode.values()) {
             val shown = buildFilters(Cfg(m)).filterIsInstance<GenreFilter>().flatMap { g -> g.state.map { it.genre.name } }
             assertEquals(offered(m == ContentMode.NSFW).toSet(), shown.toSet())
             assertEquals(m == ContentMode.NSFW, buildFilters(Cfg(m)).any { it is NsfwShowFilter })
         }
+    }
+
+    @Test fun filterWordingDoesNotOverlap() {
+        for (m in ContentMode.values()) {
+            val filters = buildFilters(Cfg(m))
+            val names = filters.filter { it !is Filter.Header && it !is Filter.Separator }.map { it.name }
+            assertEquals(names.size, names.toSet().size)
+            // No choice may appear in two places
+            val choices = filters.flatMap { f ->
+                when (f) {
+                    is Filter.Select<*> -> f.values.map { it.toString() }
+                    is Filter.Group<*> -> f.state.map { (it as Filter<*>).name }
+                    else -> listOf(f.name)
+                }
+            }.map { it.substringBefore(" (").lowercase() }.filter { it.isNotBlank() }
+            assertEquals(emptyList<String>(), choices.groupBy { it }.filter { it.value.size > 1 }.keys.toList())
+        }
+    }
+
+    @Test fun anyOtherGenreCanBeTyped() {
+        val tags = listOf(OtherGenres.Tag(900, "Zombies", 50), OtherGenres.Tag(901, "Zombie Apocalypse", 9), OtherGenres.Tag(902, "Military", 5), OtherGenres.Tag(903, "Military", 80), OtherGenres.Tag(16, "Yaoi", 9), OtherGenres.Tag(28, "Lolicon", 9))
+        fun q(text: String): Query {
+            val f = buildFilters(Cfg(ContentMode.NSFW))
+            f.filterIsInstance<OtherGenresFilter>().first().state = text
+            return f.toQuery("", Cfg(ContentMode.NSFW), ListMode.FOR_YOU) { tags }
+        }
+        val got = q("zombies, military , -Nakadashi, netorare")
+        assertEquals(listOf(900, 903, 232), got.includeGenres.map { it.mbTagId })
+        assertEquals(listOf(169), got.excludeGenres.map { it.mbTagId })
+        assertEquals("same text, same saved list", got, q("Zombies,Military,-nakadashi,Netorare"))
+        assertEquals(Query(contentRatings = ContentMode.NSFW.ratings), q(" , "))
+        val wrong = org.junit.Assert.assertThrows(ApiException::class.java) { q("zombie") }
+        assertEquals("No genre called \"zombie\". Did you mean Zombies / Zombie Apocalypse?", wrong.message)
+        org.junit.Assert.assertThrows(ApiException::class.java) { q("Lolicon") }
     }
 
     @Test fun nsfwShowSplitsDoujinshiFromManga() {
@@ -208,6 +243,7 @@ class FilterTest {
             run("similar +Fantasy/Romance", base.copy(mode = ListMode.SIMILAR, text = seed, includeGenres = listOf(g(if (mode == ContentMode.SFW) "Fantasy" else "Romance"))))
             if (mode == ContentMode.NSFW) {
                 genresFor(GenreKind.NSFW, true).forEach { run("genre ${it.name}", b.copy(mode = ListMode.SEARCH, includeGenres = listOf(it)), 5) }
+                run("typed genres", b.copy(mode = ListMode.SEARCH, includeGenres = OtherGenres.parse("yaoi, bondage", { mb.allTags }, BLOCKED_TAGS_NSFW).first), 5)
                 for (what in NsfwShow.values().drop(1)) for (sort in listOf("popularity_asc", "trending_7d", "trending_30d")) {
                     run("${what.label} by $sort", b.copy(mode = ListMode.SEARCH, sort = sort).show(what), 5)
                 }
@@ -223,7 +259,7 @@ class FilterTest {
         val lists = ContentMode.values().map { m ->
             val cfg = Cfg(m)
             val mb = MangaBaka(Http({ client }, 2100, "MangaBaka"), cfg)
-            Recommender(mb, AniList(Http({ client }, 1500, "AniList"), cfg), cfg).page(Query(mode = ListMode.POPULAR, contentRatings = m.ratings), 1).first.map { it.url }
+            Recommender(mb, AniList(Http({ client }, 1500, "AniList"), cfg), cfg).page(Query(mode = ListMode.SEARCH, sort = "popularity_asc", contentRatings = m.ratings), 1).first.map { it.url }
         }
         assertNotEquals(lists[0], lists[1])
         assertTrue(lists[0].none { it in lists[1] })

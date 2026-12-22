@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
 import kotlin.math.ln
 
 /**
@@ -13,6 +14,8 @@ import kotlin.math.ln
  *               recommendations with their vote counts
  *  - bonus when both trackers suggest the same title
  *  - multiplied by the community rating (MangaBaka meta rating, else AniList average)
+ *
+ * NSFW mode works from the adult titles on the MangaBaka list only, see [adultPicks].
  */
 internal class Recommender(
     private val mb: MangaBaka,
@@ -24,6 +27,8 @@ internal class Recommender(
 
     private val results = ConcurrentHashMap<Query, Pair<Long, Result>>()
     private var mbLibrary: Pair<Long, List<MangaBaka.LibEntry>>? = null
+    private var adult: Pair<Long, List<Rec>>? = null
+    private var refreshes = 0
     private var alList: Pair<Long, List<AniList.Entry>>? = null
 
     /** Why each title was recommended, shown in its description. Keyed by SManga url. */
@@ -32,7 +37,9 @@ internal class Recommender(
     fun clearCache() {
         results.clear()
         mbLibrary = mbLibrary?.let { 0L to it.second } // out of date, but better than nothing if MangaBaka fails
+        adult = null
         alList = null
+        refreshes++
     }
 
     // ------------------------------------------------------------------ entry points
@@ -75,10 +82,6 @@ internal class Recommender(
 
     private fun sortFor(q: Query) = when (q.mode) {
         ListMode.TRENDING_7D -> "trending_7d"
-        ListMode.TRENDING_30D -> "trending_30d"
-        ListMode.TOP_RATED -> "score_desc"
-        ListMode.POPULAR -> "popularity_asc"
-        ListMode.NEWEST -> "published_start_date_desc"
         else -> if (q.text.isBlank() && q.sort == "relevance_desc") "score_desc" else q.sort
     }
 
@@ -105,11 +108,19 @@ internal class Recommender(
         }
         val pool = Pool()
         val errors = LinkedHashMap<String, Throwable>()
+        var liked = emptyList<Rec>()
 
         if (useMb) {
             runCatching {
                 if (q.hideListed) pool.excludeLibrary()
-                mb.forYou(settings.mangaBakaToken, q).recs.forEach(pool::add)
+                if (q.nsfw) liked = adultTitles().takeIf { it.size >= MIN_LIKED }.orEmpty()
+                if (liked.isNotEmpty()) adultPicks(pool, liked, q, withAniList = useAl)
+                // Based on the whole list, which is mostly not adult, so it counts for less here
+                val weight = if (liked.isEmpty()) 1.0 else 0.5
+                runCatching { mb.forYou(settings.mangaBakaToken, q).recs }
+                    .onFailure { if (it is AccountException || pool.isEmpty()) throw it }
+                    .getOrDefault(emptyList())
+                    .forEach { it.mbScore *= weight; pool.add(it) }
             }.onFailure { if (it is AccountException) throw it else errors["MangaBaka"] = it }
         }
         if (useAl) {
@@ -123,8 +134,34 @@ internal class Recommender(
             }.onFailure { if (it is AccountException) throw it else errors["AniList"] = it }
         }
         if (pool.isEmpty() && errors.isNotEmpty()) throw errors.values.first()
-        return Result(pool.ranked(q, bothActive = useMb && useAl), errors.entries.firstOrNull()?.let { "${it.key} (${reasonOf(it.value)})" })
+        return Result(pool.ranked(q, bothActive = useMb && useAl, liked = liked), errors.entries.firstOrNull()?.let { "${it.key} (${reasonOf(it.value)})" })
     }
+
+    /** The adult titles on the user's MangaBaka list, with their tags. Dropped ones say nothing about taste. */
+    private fun adultTitles(): List<Rec> {
+        adult?.let { (t, l) -> if (System.currentTimeMillis() - t < CACHE_MS) return l }
+        val ids = mangaBakaLibrary().filter { !it.dropped && (it.rating == null || it.rating == "pornographic") }.map { it.mbId }
+        return mb.batch(ids).values
+            .filter { r -> r.contentRating == "pornographic" && r.tagIds.orEmpty().none { it in BLOCKED_TAGS_NSFW } }
+            .also { adult = System.currentTimeMillis() to it }
+    }
+
+    /**
+     * Adds what is similar to [liked] titles, what their readers also like, and well rated titles with the
+     * genres they share. Only a few liked titles are used at a time to keep it quick: different ones every
+     * day and after every refresh, preferring those that pass the filters (doujinshi for doujinshi).
+     */
+    internal fun adultPicks(adder: (Rec) -> Unit, liked: List<Rec>, q: Query, withAniList: Boolean) {
+        val turn = System.currentTimeMillis() / DAY_MS + refreshes
+        val seeds = liked.sortedBy { it.mbId }.shuffled(Random(turn)).sortedByDescending(q::matches).take(ADULT_SEEDS)
+        seeds.forEach { seed -> mb.related(seed.mbId!!, q).forEach { it.because += seed.title; adder(it) } }
+        Taste.favourites(liked, FAVOURITES).forEach { g ->
+            runCatching { mb.withGenre(g, q) }.getOrDefault(emptyList()).forEach(adder)
+        }
+        if (withAniList) runCatching { addAniListRecs(adder, liked.mapNotNull { r -> r.alId?.let { it to r.title } }.take(50)) }
+    }
+
+    private fun adultPicks(pool: Pool, liked: List<Rec>, q: Query, withAniList: Boolean) = adultPicks(pool::add, liked, q, withAniList)
 
     /** [sortRecs], plus the trend sorts, which need AniList's reader counts. */
     private fun order(recs: List<Rec>, sort: String): List<Rec> {
@@ -152,7 +189,9 @@ internal class Recommender(
         return Result(pool.ranked(q, bothActive = useMb && useAl))
     }
 
-    private fun addAniListRecs(pool: Pool, seeds: List<Pair<Int, String>>) {
+    private fun addAniListRecs(pool: Pool, seeds: List<Pair<Int, String>>) = addAniListRecs(pool::add, seeds)
+
+    private fun addAniListRecs(adder: (Rec) -> Unit, seeds: List<Pair<Int, String>>) {
         if (seeds.isEmpty()) return
         val titles = seeds.toMap()
         val rank = seeds.mapIndexed { i, (id, _) -> id to i }.toMap()
@@ -165,7 +204,7 @@ internal class Recommender(
                 r.alVotes = votes
                 titles[s.seedId]?.takeIf { it.isNotBlank() }?.let { r.because += it }
                 r.reasons += "AniList community recs"
-                pool.add(r)
+                adder(r)
             }
         }
     }
@@ -234,11 +273,13 @@ internal class Recommender(
             r.mbId?.let { mbIndex[it] = r }
         }
 
-        fun ranked(q: Query, bothActive: Boolean): List<Rec> {
+        /** With [liked] titles, picks sharing their tags move up. */
+        fun ranked(q: Query, bothActive: Boolean, liked: List<Rec> = emptyList()): List<Rec> {
             val unique = byKey.values.distinct()
                 .filterNot(::excludes)
                 .filter(q::matches)
             val maxAl = unique.maxOfOrNull { it.alRaw }?.takeIf { it > 0 } ?: 1.0
+            val taste = if (liked.isEmpty()) emptyMap() else Taste(liked, unique).scores(unique)
             val (wMb, wAl) = if (bothActive) 0.5 to 0.5 else 1.0 to 1.0
             unique.forEach { r ->
                 val mbPart = r.mbScore
@@ -247,6 +288,7 @@ internal class Recommender(
                 if (mbPart > 0 && alPart > 0) base += 0.2
                 val community = (r.rating ?: r.alRating ?: 60.0) / 100.0
                 r.score = base * (0.55 + 0.45 * community)
+                taste[r]?.let { r.score = (r.score + 0.6 * it) * (1.0 + 0.1 * (r.because.size - 1).coerceIn(0, 4)) }
             }
             return order(unique.sortedByDescending { it.score }, q.sort).onEach { why[it.url] = describe(it) }
         }
@@ -261,6 +303,11 @@ internal class Recommender(
     companion object {
         private const val CACHE_MS = 30 * 60 * 1000L
         private const val TREND_MAX = 400
+        private const val DAY_MS = 24 * 60 * 60 * 1000L
+        /** Fewer adult titles than this say too little; the usual picks are used instead. */
+        private const val MIN_LIKED = 3
+        private const val ADULT_SEEDS = 6
+        private const val FAVOURITES = 4
         private val SEED_STATUSES = setOf("CURRENT", "COMPLETED", "REPEATING")
     }
 }

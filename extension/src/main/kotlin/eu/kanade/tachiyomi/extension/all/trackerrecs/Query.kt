@@ -2,16 +2,20 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 /** What the user asked for, independent of the app's Filter classes. */
 enum class ListMode(val label: String) {
-    FOR_YOU("For you (both trackers)"),
-    SEARCH("Browse everything"),
-    SIMILAR("Similar to the title you type"),
-    TRENDING_7D("Trending this week"),
-    TRENDING_30D("Trending this month"),
-    RISING("Rising in libraries"),
-    HIDDEN_GEMS("Hidden gems"),
-    TOP_RATED("Top rated"),
-    POPULAR("Most popular"),
-    NEWEST("Newest"),
+    FOR_YOU("For you"),
+    SEARCH("All titles"),
+    SIMILAR("Similar to the title you search"),
+    RISING("Being added to libraries fast (20 titles)"),
+    HIDDEN_GEMS("Hidden gems (20 titles)"),
+
+    /** The app's Latest tab. In the filter this is "All titles" sorted by "Popular this week". */
+    TRENDING_7D("Popular this week"),
+    ;
+
+    companion object {
+        /** Where titles come from. The order they are shown in is up to [SORTS]. */
+        val OFFERED = values().filter { it != TRENDING_7D }
+    }
 }
 
 /**
@@ -19,9 +23,9 @@ enum class ListMode(val label: String) {
  * The [TRENDS] need [sortByTrend] on the device.
  */
 val SORTS = listOf(
-    "Best match" to "relevance_desc",
-    "Highest rated" to "score_desc",
-    "Most popular" to "popularity_asc",
+    "Best match (default)" to "relevance_desc",
+    "Highest community score" to "score_desc",
+    "Most popular of all time" to "popularity_asc",
     "Popular this week" to "trending_7d",
     "Popular this month" to "trending_30d",
     "Newest" to "published_start_date_desc",
@@ -122,6 +126,10 @@ data class Query(
         )
     }
 
+    /** Leaves out [genres], except any asked for in the filter. */
+    fun without(genres: Collection<Genre>): Query =
+        copy(excludeGenres = (excludeGenres + genres.filter { it !in includeGenres }).distinct())
+
     private fun Rec.has(g: Genre) = tagIds?.any { it == g.mbTagId || it in g.subTags } == true || g.name in genres || g.aniList.any { it in genres }
 
     companion object {
@@ -142,5 +150,7 @@ interface Settings {
     val hideListed: Boolean
     /** What NSFW mode shows unless the filter says otherwise. */
     val nsfwShow: NsfwShow get() = NsfwShow.ALL
+    /** Genres left out of every list unless the filter asks for them. */
+    val neverShow: List<Genre> get() = emptyList()
     val seedCount: Int
 }

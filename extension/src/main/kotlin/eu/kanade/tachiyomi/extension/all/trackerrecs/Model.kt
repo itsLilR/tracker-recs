@@ -96,7 +96,12 @@ class Genre(
     val subTags: Set<Int> = emptySet(),
 )
 
-/** Tag ids looked up from MangaBaka's /v1/tags (Dec 2026). Ids are stable database keys. */
+/**
+ * What the filter offers. One entry per idea: tags inside another one here (Yaoi, Bondage), that repeat the
+ * content rating (Mature, Adult, Erotica) or are on nearly every adult title (Hentai) are left to [OtherGenres].
+ *
+ * Tag ids looked up from MangaBaka's /v1/tags (Dec 2026). Ids are stable database keys.
+ */
 val GENRES = listOf(
     Genre("Action", 39, setOf("Action")),
     Genre("Adventure", 37, setOf("Adventure")),
@@ -123,28 +128,22 @@ val GENRES = listOf(
     Genre("School Life", 42, setOf("School", "School Life")),
     Genre("Iyashikei", 346, setOf("Iyashikei")),
     Genre("Harem", 20, setOf("Female Harem", "Male Harem", "Harem")),
-    Genre("Boys Love", 180, setOf("Boys' Love", "Boys Love")),
-    Genre("Girls Love", 4, setOf("Yuri", "Girls Love")),
+    Genre("Boys Love", 180, setOf("Boys' Love", "Boys Love", "Yaoi"), subTags = setOf(16)),
+    Genre("Girls Love", 4, setOf("Yuri", "Girls Love"), subTags = setOf(33)),
     Genre("Shounen", 38, setOf("Shounen")),
     Genre("Seinen", 8, setOf("Seinen")),
     Genre("Shoujo", 40, setOf("Shoujo")),
     Genre("Josei", 43, setOf("Josei")),
     Genre("Ecchi", 21, setOf("Ecchi"), kind = GenreKind.MATURE),
-    Genre("Mature", 15, setOf("Mature"), kind = GenreKind.MATURE),
-    Genre("Adult", 46, setOf("Adult"), kind = GenreKind.MATURE),
     Genre("Smut", 41, setOf("Smut"), kind = GenreKind.MATURE),
-    Genre("Erotica", 14, setOf("Erotica"), kind = GenreKind.MATURE),
     Genre("Omegaverse", 118, setOf("Omegaverse"), kind = GenreKind.MATURE),
-    Genre("Hentai", 10, setOf("Hentai"), kind = GenreKind.NSFW, subTags = setOf(232, 233, 234)),
-    Genre("Yaoi (explicit)", 16, setOf("Yaoi"), kind = GenreKind.NSFW),
     Genre("Doujinshi", 24, setOf("Doujinshi"), kind = GenreKind.NSFW),
     Genre("Vanilla", 999, setOf("Vanilla"), kind = GenreKind.NSFW),
-    Genre("Netorare", 232, setOf("Netorare"), kind = GenreKind.NSFW),
+    Genre("Netorare (loses partner)", 232, setOf("Netorare"), kind = GenreKind.NSFW),
     Genre("Femdom", 398, setOf("Femdom"), kind = GenreKind.NSFW),
     Genre("Threesome", 173, setOf("Threesome"), kind = GenreKind.NSFW),
-    Genre("Group", 373, setOf("Group Sex"), kind = GenreKind.NSFW),
-    Genre("BDSM", 842, setOf("Sadism", "Masochism"), kind = GenreKind.NSFW, subTags = setOf(280, 516, 600, 668)),
-    Genre("Bondage", 280, setOf("Bondage"), kind = GenreKind.NSFW),
+    Genre("Group (4 or more)", 373, setOf("Group Sex"), kind = GenreKind.NSFW),
+    Genre("BDSM / Bondage", 842, setOf("Sadism", "Masochism", "Bondage"), kind = GenreKind.NSFW, subTags = setOf(280, 516, 600, 668)),
     Genre("Sex Toys", 289, setOf("Sex Toys"), kind = GenreKind.NSFW),
     Genre("Ahegao", 380, setOf("Ahegao"), kind = GenreKind.NSFW),
     Genre("Futanari", 386, setOf("Futanari"), kind = GenreKind.NSFW),
@@ -153,6 +152,28 @@ val GENRES = listOf(
     Genre("Office Lady", 312, setOf("Office Lady"), kind = GenreKind.NSFW),
     Genre("Monster Girls", 385, setOf("Monster Girl"), kind = GenreKind.NSFW),
     Genre("Tentacles", 414, setOf("Tentacles"), kind = GenreKind.NSFW),
+    Genre("Creampie", 169, setOf("Nakadashi"), kind = GenreKind.NSFW),
+    Genre("Oral", 99, setOf("Fellatio"), kind = GenreKind.NSFW),
+    Genre("Anal", 100, setOf("Anal Sex"), kind = GenreKind.NSFW),
+    Genre("Boobjob", 381, setOf("Boobjob"), kind = GenreKind.NSFW),
+    Genre("Exhibitionism", 287, setOf("Exhibitionism"), kind = GenreKind.NSFW),
+    Genre("Gyaru", 358, setOf("Gyaru"), kind = GenreKind.NSFW),
+    Genre("Big Ass", 553, emptySet(), kind = GenreKind.NSFW),
+    Genre("Tanned Skin", 389, setOf("Tanned Skin"), kind = GenreKind.NSFW),
+    Genre("Housewife", 3130, emptySet(), kind = GenreKind.NSFW),
+    Genre("Maids", 116, setOf("Maids"), kind = GenreKind.NSFW),
+    Genre("Nun", 629, setOf("Nun"), kind = GenreKind.NSFW),
+    Genre("Elves", 340, setOf("Elf"), kind = GenreKind.NSFW),
+    Genre("Succubus", 502, setOf("Succubus"), kind = GenreKind.NSFW),
+    Genre("Netori (takes someone's partner)", 234, setOf("Netori"), kind = GenreKind.NSFW),
+    Genre("Cheating", 846, setOf("Cheating"), kind = GenreKind.NSFW),
+    Genre("Sex Friends", 1118, emptySet(), kind = GenreKind.NSFW),
+    Genre("Mind Break", 837, emptySet(), kind = GenreKind.NSFW),
+    Genre("Mind Control", 1198, emptySet(), kind = GenreKind.NSFW),
+    Genre("Pregnancy", 364, setOf("Pregnancy"), kind = GenreKind.NSFW),
+    Genre("Incest", 174, setOf("Incest"), kind = GenreKind.NSFW),
+    Genre("Cosplay", 393, setOf("Cosplay"), kind = GenreKind.NSFW),
+    Genre("Full Color", 57, setOf("Full Color"), kind = GenreKind.NSFW),
 )
 
 /** Has its own filter ([NsfwShow]) instead of being in the genre list. */
@@ -165,9 +186,13 @@ fun genresFor(kind: GenreKind, nsfwMode: Boolean): List<Genre> = when (kind) {
     GenreKind.NSFW -> if (nsfwMode) GENRES.filter { it.kind == kind && it != DOUJINSHI } else emptyList()
 }
 
+/** What the "Never show" setting offers: every genre, plus one that is only worth hiding. */
+val NEVER_SHOW_CHOICES = GENRES.filter { it != DOUJINSHI }.sortedBy { it.kind != GenreKind.NSFW } +
+    Genre("Rape", 95, setOf("Rape"), kind = GenreKind.NSFW)
+
 /** What NSFW mode shows. MangaBaka tags doujinshi, and gives most untagged ones the type "other". */
 enum class NsfwShow(val key: String, val label: String) {
-    ALL("all", "Everything"),
+    ALL("all", "Both"),
     DOUJINSHI_ONLY("doujinshi", "Doujinshi only"),
     NO_DOUJINSHI("manga", "Manga / manhwa only (no doujinshi)"),
     ;
@@ -180,9 +205,12 @@ enum class NsfwShow(val key: String, val label: String) {
 /** Never shown, in any mode and with any filter: sexualised minors. */
 val BLOCKED_TAGS = setOf(28 /* Lolicon */, 35 /* Shotacon */, 3255, 5178, 4006)
 
-/** Also never shown in NSFW mode: child or underage characters and casts. */
+/** Also never shown in NSFW mode: child, underage or school-age characters and casts. */
 val BLOCKED_TAGS_NSFW = BLOCKED_TAGS +
-    setOf(1769, 1770, 6121, 5516, 6218, 678, 2021, 2190, 4731, 4075, 4455, 3636, 6608, 3207, 1682, 1709)
+    setOf(1769, 1770, 6121, 5516, 6218, 678, 2021, 2190, 4731, 4075, 4455, 3636, 6608, 3207, 1682, 1709) +
+    // Teen casts, high school and younger, childlike leads, student with teacher or tutor
+    setOf(334, 162, 1169, 2083, 2085, 2082, 1943, 2249, 2572, 2333, 2622, 2080, 2081, 2192, 2492, 6306, 6307) +
+    setOf(3992, 6711, 6205, 2708, 2692, 1688, 4967, 4741, 177, 1710, 1715, 1739)
 
 /** Genres not offered in NSFW mode. */
 val SFW_ONLY_GENRES = setOf("School Life")
@@ -191,7 +219,7 @@ val TYPES = listOf(
     "manga" to "Manga",
     "manhwa" to "Manhwa",
     "manhua" to "Manhua",
-    "oel" to "OEL / Western",
+    "oel" to "Western (OEL)",
     "novel" to "Novel",
     "other" to "Other",
 )

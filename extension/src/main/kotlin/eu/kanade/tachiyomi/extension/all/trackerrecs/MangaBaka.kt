@@ -44,7 +44,8 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
     private fun searchPage(q: Query, page: Int, sort: String, limit: Int): Page {
         // MangaBaka counts loosely related sub-tags as a match (One Piece is under Romance), so ask for
         // the tags and keep only titles that really have the genre.
-        val strict = q.includeGenres.isNotEmpty()
+        // Adult titles with no tags yet can't be checked against the block list, so those need it as well.
+        val strict = q.includeGenres.isNotEmpty() || q.nsfw
         val url = url("/v2/series/search", filterParams(q) + listOf("page" to "$page", "limit" to "$limit", "sort_by" to sort) +
             (if (strict) listOf("schema" to "full") else emptyList()) +
             (q.text.takeIf { it.isNotBlank() }?.let { listOf("q" to it) } ?: emptyList()))
@@ -90,6 +91,24 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
             }
         }
         return out
+    }
+
+    /** Every tag MangaBaka has. A big reply, so only fetched once someone types a genre. */
+    val allTags: List<OtherGenres.Tag> by lazy {
+        JSONObject(http.get(url("/v1/tags", emptyList()))).arr("data").objects().mapNotNull { t ->
+            OtherGenres.Tag(t.int("id") ?: return@mapNotNull null, t.str("name") ?: return@mapNotNull null, t.int("series_count") ?: 0)
+        }
+    }
+
+    /** The best rated titles with a genre, among those matching [q]. */
+    fun withGenre(genre: Genre, q: Query): List<Rec> {
+        val asked = q.copy(includeGenres = (q.includeGenres + genre).distinct())
+        val params = filterParams(asked) + listOf("limit" to "50", "sort_by" to "score_desc", "schema" to "full")
+        val found = JSONObject(http.get(url("/v2/series/search", params), cacheMs = HOUR)).arr("data").objects().map { parse(it) }
+        return found.onEachIndexed { i, r ->
+            r.mbScore = 0.5 * (1.0 - i.toDouble() / found.size)
+            r.reasons += "Has tags you like"
+        }
     }
 
     // ------------------------------------------------------------------ series
@@ -166,7 +185,8 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         return ForYou(recs, cold)
     }
 
-    class LibEntry(val mbId: Int, val alId: Int?)
+    /** [rating] = its content rating, null if MangaBaka left it out. */
+    class LibEntry(val mbId: Int, val alId: Int?, val rating: String?, val dropped: Boolean)
 
     /** Everything on the user's MangaBaka list (any state), for hiding already-known titles. */
     fun library(token: String): List<LibEntry> {
@@ -178,7 +198,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
             items.forEach { item ->
                 val s = item.obj("series")
                 val id = s?.int("id") ?: item.obj("entry")?.int("series_id") ?: return@forEach
-                out += LibEntry(id, s?.obj("source")?.obj("anilist")?.int("id"))
+                out += LibEntry(id, s?.obj("source")?.obj("anilist")?.int("id"), s?.str("content_rating"), item.obj("entry")?.str("state") == "dropped")
             }
             if (items.size < 100 || o.obj("pagination")?.str("next") == null) break
             page++
@@ -251,7 +271,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         q.statuses.forEach { add("status" to it) }
         q.contentRatings.forEach { add("content_rating" to it) }
         q.includeGenres.forEach { add("tag" to "${it.mbTagId}") }
-        (q.excludeGenres.map { it.mbTagId } + q.blockedTags).distinct().forEach { add("tag_not" to "$it") }
+        (q.excludeGenres.flatMap { it.subTags + it.mbTagId } + q.blockedTags).distinct().forEach { add("tag_not" to "$it") }
         q.yearFrom?.let { add("published_start_date_lower" to "$it") }
         q.yearTo?.let { add("published_start_date_upper" to "$it-12-31") }
         q.minRating?.let { add("rating_lower" to "$it") }
@@ -270,6 +290,6 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         private const val MAX_SKIP = 5
         const val TEN_MIN = 10 * 60 * 1000L
         const val HOUR = 60 * 60 * 1000L
-        private val GENRE_NAMES = GENRES.map { it.name }.toSet()
+        private val GENRE_NAMES = GENRES.flatMap { it.aniList + it.name }.toSet()
     }
 }

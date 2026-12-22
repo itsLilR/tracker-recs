@@ -12,9 +12,12 @@ normal source (global search or Migrate).
 * Content setting: SFW (safe, suggestive, erotica) or NSFW only (pornographic)
 * Says how fresh the *For you* picks are when it opens; Filter → *Refresh now* fetches new ones
 * Sort any list, *For you* included, by popular this week or this month
-* NSFW mode has its own genres, and can show everything, only doujinshi, or only manga / manhwa
+* NSFW mode has its own genres, and can show only doujinshi or only manga / manhwa
+* NSFW *For you* is based on the adult titles on your MangaBaka list, and favours the tags they share
+* *Never show*: genres to leave out of every list
+* Any MangaBaka tag without a tick box can be typed under *Other genres*
 * Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
-* Filters: list, sort, type, status, genres (include/exclude), release years, minimum rating,
+* Filters: list, sort, type, status, genres (include/exclude), release years, minimum community score,
   content rating, hide titles already on your lists
 
 ## Setup
@@ -23,8 +26,8 @@ normal source (global search or Migrate).
    * **MangaBaka token**: mangabaka.org → Settings → Developer → Personal access tokens → create one, paste it.
      It is stored only in the app's settings on your phone.
    * **AniList username**: your profile/list must be public.
-3. Browse → Tracker Recs. *Popular* = For you, *Latest* = trending this week, Filter for everything else.
-   Pick *Similar to a title* in the List filter and type a title to get recommendations for one series.
+3. Browse → Tracker Recs. *Popular* = For you, *Latest* = popular this week, Filter for everything else.
+   Pick *Similar to the title you search* in the List filter and search a title to get recommendations for one series.
 
 ## Compatibility / maintenance
 Built for extensions-lib **1.6** (accepted by every app above as of Dec 2026).

@@ -8,6 +8,7 @@ import android.text.InputType
 import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
+import androidx.preference.MultiSelectListPreference
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
@@ -48,6 +49,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val titleLanguage get() = prefs.getString(KEY_TITLE_LANG, "en") ?: "en"
         override val hideListed get() = prefs.getBoolean(KEY_HIDE_LISTED, true)
         override val nsfwShow get() = NsfwShow.of(prefs.getString(KEY_NSFW_SHOW, null))
+        override val neverShow get() = neverShown(prefs.getStringSet(KEY_NEVER, null).orEmpty())
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
     }
 
@@ -74,7 +76,9 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             it.state = false
             refresh()
         }
-        return list(f.toQuery(query, settings, ListMode.FOR_YOU), page)
+        // Reading typed genres may need MangaBaka's list of tags
+        val q = io { f.toQuery(query, settings, ListMode.FOR_YOU) { mangaBaka.allTags } }
+        return list(q, page)
     }
 
     private fun refresh() {
@@ -290,12 +294,27 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
         ListPreference(ctx).apply {
             key = KEY_NSFW_SHOW
-            title = "NSFW mode shows"
+            title = "Doujinshi or manga (NSFW mode)"
             entries = NsfwShow.values().map { it.label }.toTypedArray()
             entryValues = NsfwShow.values().map { it.key }.toTypedArray()
             setDefaultValue(NsfwShow.ALL.key)
             summary = "%s"
             setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        MultiSelectListPreference(ctx).apply {
+            key = KEY_NEVER
+            title = "Never show"
+            entries = NEVER_SHOW_CHOICES.map { it.name }.toTypedArray()
+            entryValues = NEVER_SHOW_CHOICES.map { it.mbTagId.toString() }.toTypedArray()
+            setDefaultValue(emptySet<String>())
+            summary = neverSummary(prefs.getStringSet(KEY_NEVER, null).orEmpty())
+            dialogTitle = "Never show"
+            setOnPreferenceChangeListener { p, v ->
+                p.summary = neverSummary((v as Set<*>).map { it.toString() })
+                recommender.clearCache()
+                true
+            }
         }.also(screen::addPreference)
 
         ListPreference(ctx).apply {
@@ -326,6 +345,12 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         }.also(screen::addPreference)
     }
 
+    /** Saved as tag ids, so a genre can be reworded without losing the choice. */
+    private fun neverShown(ids: Collection<String>) = NEVER_SHOW_CHOICES.filter { it.mbTagId.toString() in ids }
+
+    private fun neverSummary(ids: Collection<String>) =
+        if (ids.isEmpty()) "Genres to leave out of every list, unless ticked in the filter" else neverShown(ids).joinToString { it.name }
+
     private fun tokenSummary(token: String) =
         if (token.isBlank()) "Not set" else "Set ✓"
 
@@ -336,6 +361,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_USE_AL = "use_anilist"
         private const val KEY_CONTENT = "content_mode"
         private const val KEY_NSFW_SHOW = "nsfw_show"
+        private const val KEY_NEVER = "never_show"
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"

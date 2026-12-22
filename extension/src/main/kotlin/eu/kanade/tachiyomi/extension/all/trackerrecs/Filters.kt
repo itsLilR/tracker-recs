@@ -5,9 +5,9 @@ import eu.kanade.tachiyomi.source.model.FilterList
 
 // App-facing filter UI. Converted straight into a [Query]; nothing else uses these classes.
 
-internal class ListFilter : Filter.Select<String>("List", ListMode.values().map { it.label }.toTypedArray(), 0)
+internal class ListFilter : Filter.Select<String>("List (where titles come from)", ListMode.OFFERED.map { it.label }.toTypedArray(), 0)
 
-internal class SortFilter : Filter.Select<String>("Sort", SORTS.map { it.first }.toTypedArray(), 0)
+internal class SortFilter : Filter.Select<String>("Sort by", SORTS.map { it.first }.toTypedArray(), 0)
 
 internal class Check(val value: String, name: String, state: Boolean) : Filter.CheckBox(name, state)
 
@@ -29,15 +29,18 @@ internal class GenreFilter(title: String, genres: List<Genre>) : Filter.Group<Ge
 )
 
 internal class NsfwShowFilter(default: NsfwShow) :
-    Filter.Select<String>("Show", NsfwShow.values().map { it.label }.toTypedArray(), default.ordinal)
+    Filter.Select<String>("Doujinshi or manga", NsfwShow.values().map { it.label }.toTypedArray(), default.ordinal)
 
-internal class YearFrom : Filter.Text("Released from year (e.g. 2015)")
+/** For genres that aren't ticked above; see [OtherGenres]. */
+internal class OtherGenresFilter : Filter.Text("Other genres, e.g. Vampires, -Zombies")
+
+internal class YearFrom : Filter.Text("Released from year, e.g. 2015")
 internal class YearTo : Filter.Text("Released up to year")
 
 internal val RATINGS = listOf(null, 60, 70, 75, 80, 85, 90)
 
 internal class MinRatingFilter : Filter.Select<String>(
-    "Minimum community rating",
+    "Minimum community score",
     RATINGS.map { if (it == null) "Any" else "$it+" }.toTypedArray(),
     0,
 )
@@ -64,7 +67,7 @@ internal class UseAniListFilter : Filter.CheckBox("Use AniList", true)
 
 internal fun buildFilters(settings: Settings): FilterList = FilterList(
     buildList {
-        add(Filter.Header("\"For you\" shows your picks first, then more titles matching the filters"))
+        add(Filter.Header("\"For you\" shows your picks first, then all other titles matching the filters"))
         add(RefreshFilter())
         val nsfw = "pornographic" in settings.allowedRatings
         if (nsfw) add(NsfwShowFilter(settings.nsfwShow))
@@ -76,6 +79,8 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         if (nsfw) add(GenreFilter("NSFW genres", genresFor(GenreKind.NSFW, nsfw)))
         add(GenreFilter(if (nsfw) "Story genres" else "Genres", genresFor(GenreKind.STORY, nsfw)))
         if (!nsfw) add(GenreFilter("Mature genres", genresFor(GenreKind.MATURE, nsfw)))
+        add(Filter.Header("Type any other genre or tag below. Commas between them, - in front to exclude"))
+        add(OtherGenresFilter())
         add(YearFrom())
         add(YearTo())
         add(MinRatingFilter())
@@ -87,7 +92,7 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
     },
 )
 
-internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: ListMode): Query {
+internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: ListMode, tags: () -> List<OtherGenres.Tag> = { emptyList() }): Query {
     var q = plainQuery(settings, defaultMode).copy(text = text.trim())
     var show = settings.nsfwShow
     var modeTouched = false
@@ -95,7 +100,7 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
         when (f) {
             is ListFilter -> {
                 modeTouched = f.state != 0
-                q = q.copy(mode = ListMode.values()[f.state])
+                q = q.copy(mode = ListMode.OFFERED[f.state])
             }
             is SortFilter -> q = q.copy(sort = SORTS[f.state].second)
             is TypeFilter -> q = q.copy(types = f.state.filter { it.state }.map { it.value }.toSet())
@@ -104,6 +109,10 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
                 includeGenres = q.includeGenres + f.state.filter { it.isIncluded() }.map { it.genre },
                 excludeGenres = q.excludeGenres + f.state.filter { it.isExcluded() }.map { it.genre },
             )
+            is OtherGenresFilter -> if (f.state.isNotBlank()) {
+                val (include, exclude) = OtherGenres.parse(f.state, tags, if ("pornographic" in settings.allowedRatings) BLOCKED_TAGS_NSFW else BLOCKED_TAGS)
+                q = q.copy(includeGenres = (q.includeGenres + include).distinct(), excludeGenres = (q.excludeGenres + exclude).distinct())
+            }
             is NsfwShowFilter -> show = NsfwShow.values()[f.state]
             is YearFrom -> q = q.copy(yearFrom = f.state.trim().toIntOrNull())
             is YearTo -> q = q.copy(yearTo = f.state.trim().toIntOrNull())
@@ -121,10 +130,10 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
     if (!modeTouched) q = q.copy(mode = if (q.text.isBlank()) defaultMode else ListMode.SEARCH)
     // Never outside the content setting; nothing ticked = everything it allows
     q = q.copy(contentRatings = q.contentRatings.filter { it in settings.allowedRatings }.ifEmpty { settings.allowedRatings })
-    return q.show(show)
+    return q.show(show).without(settings.neverShow)
 }
 
-internal fun defaultQuery(settings: Settings, mode: ListMode) = plainQuery(settings, mode).show(settings.nsfwShow)
+internal fun defaultQuery(settings: Settings, mode: ListMode) = plainQuery(settings, mode).show(settings.nsfwShow).without(settings.neverShow)
 
 private fun plainQuery(settings: Settings, mode: ListMode) = Query(
     mode = mode,
