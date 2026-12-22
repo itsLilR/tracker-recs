@@ -13,7 +13,7 @@ plugins {
 //  - extVersion: bump on every release so the app offers the update.
 // ---------------------------------------------------------------------------------------------
 val extLib = "1.6"
-val extVersion = 4
+val extVersion = 5
 val extName = "Tracker Recs"
 val pkgSuffix = "all.trackerrecs"
 

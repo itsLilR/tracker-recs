@@ -17,6 +17,11 @@ class Rec(
     var genres: Set<String> = emptySet(),
     /** False when the API response carried no genre data (lean MangaBaka results). */
     var genresKnown: Boolean = false,
+    /** MangaBaka tag ids; null when the response carried no tags. */
+    var tagIds: Set<Int>? = null,
+    var popularityRank: Int? = null, // MangaBaka: 1 = most popular
+    var alPopularity: Int? = null, // AniList: number of users with it on their list
+    var updatedAt: String? = null,
     var authors: List<String> = emptyList(),
     var artists: List<String> = emptyList(),
     var description: String? = null,
@@ -50,10 +55,13 @@ class Rec(
         if (status == null) status = o.status
         if (year == null) year = o.year
         if (contentRating == null) contentRating = o.contentRating
-        if (!genresKnown && o.genresKnown) {
-            genres = o.genres
-            genresKnown = true
-        }
+        // Union: a genre either tracker lists counts
+        genres = genres + o.genres
+        genresKnown = genresKnown || o.genresKnown
+        if (tagIds == null) tagIds = o.tagIds
+        if (popularityRank == null) popularityRank = o.popularityRank
+        if (alPopularity == null) alPopularity = o.alPopularity
+        if (updatedAt == null) updatedAt = o.updatedAt
         if (authors.isEmpty()) authors = o.authors
         if (chapters == null) chapters = o.chapters
         if (muId == null) muId = o.muId
@@ -69,9 +77,16 @@ class Rec(
 
 /**
  * A genre in the filter. MangaBaka filters by tag id; AniList candidates are matched by name
- * against their genres + tags. [nsfw] genres only appear when pornographic titles are allowed.
+ * against their genres + tags. [nsfw] genres only appear in NSFW mode.
  */
-class Genre(val name: String, val mbTagId: Int, val aniList: Set<String>, val nsfw: Boolean = false)
+class Genre(
+    val name: String,
+    val mbTagId: Int,
+    val aniList: Set<String>,
+    val nsfw: Boolean = false,
+    /** Sub-tags that also count, where titles usually carry those instead of the main tag. */
+    val subTags: Set<Int> = emptySet(),
+)
 
 /** Tag ids looked up from MangaBaka's /v1/tags (Dec 2026). Ids are stable database keys. */
 val GENRES = listOf(
@@ -107,10 +122,40 @@ val GENRES = listOf(
     Genre("Shoujo", 40, setOf("Shoujo")),
     Genre("Josei", 43, setOf("Josei")),
     Genre("Ecchi", 21, setOf("Ecchi")),
-    Genre("Smut", 41, setOf("Smut")),
-    Genre("Hentai", 10, setOf("Hentai"), nsfw = true),
+    Genre("Mature", 15, setOf("Mature")),
     Genre("Adult", 46, setOf("Adult")),
+    Genre("Smut", 41, setOf("Smut")),
+    Genre("Erotica", 14, setOf("Erotica")),
+    Genre("Omegaverse", 118, setOf("Omegaverse")),
+    Genre("Hentai", 10, setOf("Hentai"), nsfw = true, subTags = setOf(232, 233, 234)),
+    Genre("Yaoi (explicit)", 16, setOf("Yaoi"), nsfw = true),
+    Genre("Doujinshi", 24, setOf("Doujinshi"), nsfw = true),
+    Genre("Vanilla", 999, setOf("Vanilla"), nsfw = true),
+    Genre("Netorare", 232, setOf("Netorare"), nsfw = true),
+    Genre("Femdom", 398, setOf("Femdom"), nsfw = true),
+    Genre("Threesome", 173, setOf("Threesome"), nsfw = true),
+    Genre("Group", 373, setOf("Group Sex"), nsfw = true),
+    Genre("BDSM", 842, setOf("Sadism", "Masochism"), nsfw = true, subTags = setOf(280, 516, 600, 668)),
+    Genre("Bondage", 280, setOf("Bondage"), nsfw = true),
+    Genre("Sex Toys", 289, setOf("Sex Toys"), nsfw = true),
+    Genre("Ahegao", 380, setOf("Ahegao"), nsfw = true),
+    Genre("Futanari", 386, setOf("Futanari"), nsfw = true),
+    Genre("MILF", 339, setOf("MILF"), nsfw = true),
+    Genre("Big Breasts", 123, setOf("Large Breasts"), nsfw = true),
+    Genre("Office Lady", 312, setOf("Office Lady"), nsfw = true),
+    Genre("Monster Girls", 385, setOf("Monster Girl"), nsfw = true),
+    Genre("Tentacles", 414, setOf("Tentacles"), nsfw = true),
 )
+
+/** Never shown, in any mode and with any filter: sexualised minors. */
+val BLOCKED_TAGS = setOf(28 /* Lolicon */, 35 /* Shotacon */, 3255, 5178, 4006)
+
+/** Also never shown in NSFW mode: child or underage characters and casts. */
+val BLOCKED_TAGS_NSFW = BLOCKED_TAGS +
+    setOf(1769, 1770, 6121, 5516, 6218, 678, 2021, 2190, 4731, 4075, 4455, 3636, 6608, 3207, 1682, 1709)
+
+/** Genres not offered in NSFW mode. */
+val SFW_ONLY_GENRES = setOf("School Life")
 
 val TYPES = listOf(
     "manga" to "Manga",
@@ -141,4 +186,3 @@ enum class ContentMode(val key: String, val label: String, val ratings: List<Str
         fun of(key: String?) = values().firstOrNull { it.key == key } ?: SFW
     }
 }
-val ALL_RATINGS = listOf("safe", "suggestive", "erotica", "pornographic")

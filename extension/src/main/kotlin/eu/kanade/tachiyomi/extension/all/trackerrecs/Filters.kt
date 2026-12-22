@@ -7,7 +7,7 @@ import eu.kanade.tachiyomi.source.model.FilterList
 
 internal class ListFilter : Filter.Select<String>("List", ListMode.values().map { it.label }.toTypedArray(), 0)
 
-internal class SortFilter : Filter.Select<String>("Sort (Search / browse)", SORTS.map { it.first }.toTypedArray(), 0)
+internal class SortFilter : Filter.Select<String>("Sort", SORTS.map { it.first }.toTypedArray(), 0)
 
 internal class Check(val value: String, name: String, state: Boolean) : Filter.CheckBox(name, state)
 
@@ -25,7 +25,12 @@ internal class GenreTri(val genre: Genre) : Filter.TriState(genre.name)
 
 internal class GenreFilter(nsfw: Boolean) : Filter.Group<GenreTri>(
     "Genres (tap twice to exclude)",
-    GENRES.filter { nsfw || !it.nsfw }.map { GenreTri(it) },
+    GENRES.filter { !it.nsfw && !(nsfw && it.name in SFW_ONLY_GENRES) }.map { GenreTri(it) },
+)
+
+internal class NsfwGenreFilter : Filter.Group<GenreTri>(
+    "NSFW genres (tap twice to exclude)",
+    GENRES.filter { it.nsfw }.map { GenreTri(it) },
 )
 
 internal class YearFrom : Filter.Text("Released from year (e.g. 2015)")
@@ -58,13 +63,15 @@ internal class UseAniListFilter : Filter.CheckBox("Use AniList", true)
 
 internal fun buildFilters(settings: Settings): FilterList = FilterList(
     buildList {
-        add(Filter.Header("\"For you\" and \"Similar\" combine both trackers"))
+        add(Filter.Header("\"For you\" shows your picks first, then more titles matching the filters"))
         add(ListFilter())
         add(SortFilter())
         add(Filter.Separator())
         add(TypeFilter())
         add(StatusFilter())
-        add(GenreFilter("pornographic" in settings.allowedRatings))
+        val nsfw = "pornographic" in settings.allowedRatings
+        add(GenreFilter(nsfw))
+        if (nsfw) add(NsfwGenreFilter())
         add(YearFrom())
         add(YearTo())
         add(MinRatingFilter())
@@ -89,8 +96,12 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
             is TypeFilter -> q = q.copy(types = f.state.filter { it.state }.map { it.value }.toSet())
             is StatusFilter -> q = q.copy(statuses = f.state.filter { it.state }.map { it.value }.toSet())
             is GenreFilter -> q = q.copy(
-                includeGenres = f.state.filter { it.isIncluded() }.map { it.genre },
-                excludeGenres = f.state.filter { it.isExcluded() }.map { it.genre },
+                includeGenres = q.includeGenres + f.state.filter { it.isIncluded() }.map { it.genre },
+                excludeGenres = q.excludeGenres + f.state.filter { it.isExcluded() }.map { it.genre },
+            )
+            is NsfwGenreFilter -> q = q.copy(
+                includeGenres = q.includeGenres + f.state.filter { it.isIncluded() }.map { it.genre },
+                excludeGenres = q.excludeGenres + f.state.filter { it.isExcluded() }.map { it.genre },
             )
             is YearFrom -> q = q.copy(yearFrom = f.state.trim().toIntOrNull())
             is YearTo -> q = q.copy(yearTo = f.state.trim().toIntOrNull())
@@ -104,7 +115,7 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
             else -> {}
         }
     }
-    // Opening the filter sheet without choosing a list: "For you" if nothing was typed, else search.
+    // List left on its default: "For you" if nothing was typed, else a title search.
     if (!modeTouched) q = q.copy(mode = if (q.text.isBlank()) defaultMode else ListMode.SEARCH)
     // Never outside the content setting; nothing ticked = everything it allows
     q = q.copy(contentRatings = q.contentRatings.filter { it in settings.allowedRatings }.ifEmpty { settings.allowedRatings })

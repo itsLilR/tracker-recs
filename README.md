@@ -40,7 +40,7 @@ Store link for the apps: `https://raw.githubusercontent.com/lilrajoo/tracker-rec
 (gitignored) or `KEYSTORE_FILE` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`;
 otherwise the debug key is used. Keep the same key, or updates won't install over the old version.
 
-Live API test: `LIVE_API=1 ./gradlew :extension:testDebugUnitTest` (optional `ANILIST_USER`, `MANGABAKA_TOKEN` env vars).
+Live tests: `LIVE_API=1 ./gradlew :extension:testDebugUnitTest` runs every filter in every list and checks each result (about 5 minutes; set `ANILIST_USER` to include *For you*). `.github/workflows/live.yml` does this weekly.
 
 ## Anime edition (Kanshō / Aniyomi-style apps)
 `anime-extension/` is a separate extension, **Anime Tracker Recs** (`eu.kanade.tachiyomi.animeextension.all.animetrackerrecs`),

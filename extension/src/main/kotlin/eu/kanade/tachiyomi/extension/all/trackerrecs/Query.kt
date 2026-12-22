@@ -2,8 +2,8 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 /** What the user asked for, independent of the app's Filter classes. */
 enum class ListMode(val label: String) {
-    SEARCH("Search / browse"),
     FOR_YOU("For you (both trackers)"),
+    SEARCH("Browse everything"),
     SIMILAR("Similar to the title you type"),
     TRENDING_7D("Trending this week"),
     TRENDING_30D("Trending this month"),
@@ -14,17 +14,40 @@ enum class ListMode(val label: String) {
     NEWEST("Newest"),
 }
 
-/** Sort for [ListMode.SEARCH]; values are MangaBaka's sort_by. */
+/**
+ * Values are MangaBaka's sort_by; [sortRecs] does the same for the lists built on the device.
+ * Trending isn't here because it has its own lists.
+ */
 val SORTS = listOf(
     "Best match" to "relevance_desc",
     "Highest rated" to "score_desc",
     "Most popular" to "popularity_asc",
-    "Trending (7 days)" to "trending_7d",
-    "Trending (30 days)" to "trending_30d",
     "Newest" to "published_start_date_desc",
     "Oldest" to "published_start_date_asc",
     "Recently updated" to "latest",
 )
+
+/** Same orders as [SORTS], for lists we rank ourselves. "Best match" keeps the recommendation order. */
+fun sortRecs(recs: List<Rec>, sort: String): List<Rec> = when (sort) {
+    "score_desc" -> recs.sortedByDescending { it.rating ?: it.alRating ?: 0.0 }
+    "popularity_asc" -> byPopularity(recs)
+    "published_start_date_desc" -> recs.sortedByDescending { it.startDate ?: it.year?.toString() ?: "" }
+    "published_start_date_asc" -> recs.sortedBy { it.startDate ?: it.year?.toString() ?: "9999" }
+    "latest" -> recs.sortedByDescending { it.updatedAt ?: "" }
+    else -> recs
+}
+
+/**
+ * The trackers measure popularity differently (rank vs. number of users), so each title is placed by
+ * how far up its own tracker's order it is.
+ */
+private fun byPopularity(recs: List<Rec>): List<Rec> {
+    val place = HashMap<Rec, Double>()
+    fun place(group: List<Rec>) = group.forEachIndexed { i, r -> place[r] = i.toDouble() / group.size }
+    place(recs.filter { it.alPopularity != null }.sortedByDescending { it.alPopularity })
+    place(recs.filter { it.alPopularity == null && it.popularityRank != null }.sortedBy { it.popularityRank })
+    return recs.sortedBy { place[it] ?: 1.0 }
+}
 
 data class Query(
     val mode: ListMode = ListMode.FOR_YOU,
@@ -42,24 +65,31 @@ data class Query(
     val useMangaBaka: Boolean = true,
     val useAniList: Boolean = true,
 ) {
-    /** Applied locally to everything, so AniList-only titles obey the same filters MangaBaka applies server-side. */
+    val nsfw: Boolean get() = "pornographic" in contentRatings
+    val blockedTags: Set<Int> get() = if (nsfw) BLOCKED_TAGS_NSFW else BLOCKED_TAGS
+
+    /**
+     * Applied locally to every list built on the device, matching what MangaBaka does server-side.
+     * A title with missing data fails any filter that needs that data, rather than slipping through.
+     */
     fun matches(r: Rec): Boolean {
         if (types.isNotEmpty() && types.size < TYPES.size && r.type != null && r.type !in types) return false
-        if (statuses.isNotEmpty() && r.status != null && r.status !in statuses) return false
-        if (r.contentRating != null && r.contentRating !in contentRatings) return false
-        r.year?.let { y ->
-            if (yearFrom != null && y < yearFrom) return false
-            if (yearTo != null && y > yearTo) return false
-        }
+        if (statuses.isNotEmpty() && r.status !in statuses) return false
+        if (r.contentRating !in contentRatings) return false
+        if (yearFrom != null && (r.year ?: return false) < yearFrom) return false
+        if (yearTo != null && (r.year ?: return false) > yearTo) return false
         if (minRating != null && (r.rating ?: r.alRating ?: 0.0) < minRating) return false
-        if (r.genresKnown) {
-            if (includeGenres.any { g -> !r.has(g) }) return false
-            if (excludeGenres.any { g -> r.has(g) }) return false
-        }
+        val tags = r.tagIds
+        // Adult titles are only shown when their tags could be checked against the block list
+        if (tags == null && nsfw) return false
+        if (tags != null && tags.any { it in blockedTags }) return false
+        if ((includeGenres.isNotEmpty() || excludeGenres.isNotEmpty()) && !r.genresKnown) return false
+        if (includeGenres.any { g -> !r.has(g) }) return false
+        if (excludeGenres.any { g -> r.has(g) }) return false
         return true
     }
 
-    private fun Rec.has(g: Genre) = g.name in genres || g.aniList.any { it in genres }
+    private fun Rec.has(g: Genre) = tagIds?.any { it == g.mbTagId || it in g.subTags } == true || g.name in genres || g.aniList.any { it in genres }
 
     companion object {
         /** Novels can't be read in a manga reader, so they're off unless ticked. */

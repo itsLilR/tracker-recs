@@ -39,15 +39,36 @@ internal class Recommender(
         val all = when (q.mode) {
             ListMode.FOR_YOU -> cached(q) { forYou(q) }
             ListMode.SIMILAR -> cached(q) { similar(q) }
-            ListMode.RISING -> cached(q) { Result(mb.discover("rising", q).filter(q::matches)) }
-            ListMode.HIDDEN_GEMS -> cached(q) { Result(mb.discover("hidden-gems", q).filter(q::matches)) }
+            ListMode.RISING -> cached(q) { Result(sortRecs(mb.discover("rising", q).filter(q::matches), q.sort)) }
+            ListMode.HIDDEN_GEMS -> cached(q) { Result(sortRecs(mb.discover("hidden-gems", q).filter(q::matches), q.sort)) }
             else -> {
                 val p = mb.search(q, page, sortFor(q))
                 return p.recs to p.hasNext
             }
         }.recs
         val from = (page - 1) * pageSize
-        return all.drop(from).take(pageSize) to (from + pageSize < all.size)
+        val picks = all.drop(from).take(pageSize)
+        // Personal picks are a short list, and strict filters make it shorter. Once it runs out, carry
+        // on with everything on MangaBaka that matches the same filters.
+        if (q.mode == ListMode.FOR_YOU && q.useMangaBaka && settings.useMangaBaka) {
+            return if (picks.size == pageSize) picks to true else more(q, all, page - all.size / pageSize, picks)
+        }
+        return picks to (from + pageSize < all.size)
+    }
+
+    private fun more(q: Query, picks: List<Rec>, searchPage: Int, onThisPage: List<Rec>): Pair<List<Rec>, Boolean> {
+        val p = try {
+            mb.search(q, searchPage, sortFor(q))
+        } catch (e: Exception) {
+            if (onThisPage.isEmpty()) throw e
+            return onThisPage to false
+        }
+        val shown = picks.mapTo(HashSet()) { it.url }
+        val shownAl = picks.mapNotNullTo(HashSet()) { it.alId }
+        val listed = Pool().apply { if (q.hideListed) runCatching { excludeLibrary() } }
+        val extra = p.recs.filter { it.url !in shown && it.alId !in shownAl && !listed.excludes(it) }
+        extra.forEach { why.putIfAbsent(it.url, "Matches your filters (not a personal pick)") }
+        return (onThisPage + extra) to p.hasNext
     }
 
     private fun sortFor(q: Query) = when (q.mode) {
@@ -82,7 +103,7 @@ internal class Recommender(
             runCatching {
                 if (q.hideListed) pool.excludeLibrary()
                 mb.forYou(settings.mangaBakaToken, q).recs.forEach(pool::add)
-            }.onFailure { errors += it }
+            }.onFailure { if (it is AccountException) throw it else errors += it }
         }
         if (useAl) {
             runCatching {
@@ -92,7 +113,7 @@ internal class Recommender(
                     .sortedByDescending { it.updatedAt }
                     .take(settings.seedCount)
                 addAniListRecs(pool, seeds.map { it.mediaId to it.title })
-            }.onFailure { errors += it }
+            }.onFailure { if (it is AccountException) throw it else errors += it }
         }
         if (pool.isEmpty() && errors.isNotEmpty()) throw errors.first()
         return Result(pool.ranked(q, bothActive = useMb && useAl))
@@ -137,7 +158,15 @@ internal class Recommender(
 
     private fun aniListEntries(): List<AniList.Entry> {
         alList?.let { (t, l) -> if (System.currentTimeMillis() - t < CACHE_MS) return l }
-        return al.userList(settings.aniListUser.trim()).also { alList = System.currentTimeMillis() to it }
+        val list = try {
+            al.userList(settings.aniListUser.trim())
+        } catch (e: ApiException) {
+            if ("HTTP 404" in e.message.orEmpty()) {
+                throw AccountException("AniList has no user \"${settings.aniListUser.trim()}\". Fix or clear the username in the extension settings.")
+            }
+            throw e
+        }
+        return list.also { alList = System.currentTimeMillis() to it }
     }
 
     private fun mangaBakaLibrary(): List<MangaBaka.LibEntry> {
@@ -154,6 +183,8 @@ internal class Recommender(
         val excludeAl = HashSet<Int>()
 
         fun isEmpty() = byKey.isEmpty()
+
+        fun excludes(r: Rec) = (r.mbId != null && r.mbId in excludeMb) || (r.alId != null && r.alId in excludeAl)
 
         fun excludeLibrary() {
             if (settings.useMangaBaka && settings.mangaBakaToken.isNotBlank()) {
@@ -183,7 +214,7 @@ internal class Recommender(
 
         fun ranked(q: Query, bothActive: Boolean): List<Rec> {
             val unique = byKey.values.distinct()
-                .filterNot { r -> (r.mbId != null && r.mbId in excludeMb) || (r.alId != null && r.alId in excludeAl) }
+                .filterNot(::excludes)
                 .filter(q::matches)
             val maxAl = unique.maxOfOrNull { it.alRaw }?.takeIf { it > 0 } ?: 1.0
             val (wMb, wAl) = if (bothActive) 0.5 to 0.5 else 1.0 to 1.0
@@ -195,7 +226,7 @@ internal class Recommender(
                 val community = (r.rating ?: r.alRating ?: 60.0) / 100.0
                 r.score = base * (0.55 + 0.45 * community)
             }
-            return unique.sortedByDescending { it.score }.onEach { why[it.url] = describe(it) }
+            return sortRecs(unique.sortedByDescending { it.score }, q.sort).onEach { why[it.url] = describe(it) }
         }
     }
 

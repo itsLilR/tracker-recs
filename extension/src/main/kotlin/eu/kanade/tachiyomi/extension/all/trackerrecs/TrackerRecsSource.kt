@@ -49,7 +49,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
     private fun contentMode(): ContentMode = ContentMode.of(prefs.getString(KEY_CONTENT, null))
 
-    private val mangaBaka by lazy { MangaBaka(Http({ client }, minIntervalMs = 400, name = "MangaBaka"), settings) }
+    private val mangaBaka by lazy { MangaBaka(Http({ client }, minIntervalMs = 400, name = "MangaBaka", usesToken = true), settings) }
     private val aniList by lazy { AniList(Http({ client }, minIntervalMs = 800, name = "AniList"), settings) }
     private val mangaUpdates by lazy { MangaUpdates(Http({ client }, minIntervalMs = 1000, name = "MangaUpdates")) }
     private val recommender by lazy { Recommender(mangaBaka, aniList, settings) }

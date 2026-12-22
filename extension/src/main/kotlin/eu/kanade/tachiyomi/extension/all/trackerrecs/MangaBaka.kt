@@ -13,24 +13,30 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
     // ------------------------------------------------------------------ public lists
 
     fun search(q: Query, page: Int, sort: String, limit: Int = 30): Page {
+        // MangaBaka counts loosely related sub-tags as a match (One Piece is under Romance), so ask for
+        // the tags and keep only titles that really have the genre.
+        val strict = q.includeGenres.isNotEmpty()
         val url = url("/v2/series/search", filterParams(q) + listOf("page" to "$page", "limit" to "$limit", "sort_by" to sort) +
+            (if (strict) listOf("schema" to "full") else emptyList()) +
             (q.text.takeIf { it.isNotBlank() }?.let { listOf("q" to it) } ?: emptyList()))
         val o = JSONObject(http.get(url, cacheMs = TEN_MIN))
-        val recs = o.arr("data").objects().map { parse(it) }
+        val all = o.arr("data").objects().map { parse(it) }
+        // An empty page would make the app stop scrolling, so never filter down to nothing
+        val recs = if (strict) all.filter(q::matches).ifEmpty { all } else all
         val hasNext = o.obj("pagination")?.str("next") != null
         return Page(recs, hasNext)
     }
 
-    /** kind = "rising" | "hidden-gems". Server only filters by content rating; the rest is applied locally. */
+    /** kind = "rising" | "hidden-gems". Server only filters by content rating and blocked tags; the rest is applied locally. */
     fun discover(kind: String, q: Query): List<Rec> {
-        val p = q.contentRatings.map { "content_rating" to it } + listOf("limit" to "20")
+        val p = candidateParams(q) + listOf("limit" to "20")
         val o = JSONObject(http.get(url("/v2/series/discover/$kind", p), cacheMs = HOUR))
         return o.arr("data").objects().map { parse(it) }
     }
 
     /** Tag-based "similar" plus collaborative "readers also like" for one series. */
     fun related(id: Int, q: Query): List<Rec> {
-        val p = q.contentRatings.map { "content_rating" to it } + listOf("limit" to "24")
+        val p = candidateParams(q) + listOf("limit" to "24")
         val similar = runCatching {
             JSONObject(http.get(url("/v2/series/$id/similar", p), cacheMs = HOUR)).arr("data").objects()
         }.getOrDefault(emptyList())
@@ -70,7 +76,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
     fun batch(ids: List<Int>): Map<Int, Rec> {
         val out = HashMap<Int, Rec>()
         ids.distinct().chunked(50).forEach { chunk ->
-            val o = JSONObject(http.get(url("/v2/series/batch", chunk.map { "id" to "$it" }), cacheMs = HOUR))
+            val o = JSONObject(http.get(url("/v2/series/batch", chunk.map { "id" to "$it" } + ("schema" to "full")), cacheMs = HOUR))
             o.arr("data").objects().forEach { s -> parse(s).let { r -> r.mbId?.let { out[it] = r } } }
         }
         return out
@@ -161,6 +167,8 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         artists = o.arr("artists").strings()
         description = o.str("description")
         chapters = o.int("total_chapters")
+        popularityRank = o.obj("popularity")?.obj("global")?.int("current")
+        updatedAt = o.str("last_updated_at")
         muId = o.obj("source")?.obj("manga_updates")?.str("id")
         startDate = o.obj("published")?.str("start_date")
         endDate = o.obj("published")?.str("end_date")
@@ -169,6 +177,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
             genres = tags.filter { it.optBoolean("is_genre") || GENRE_NAMES.contains(it.str("name")) }
                 .mapNotNull { it.str("name") }.toSet()
             genresKnown = tags.isNotEmpty()
+            if (genresKnown) tagIds = tags.mapNotNull { it.int("id") }.toSet()
         }
     }
 
@@ -200,11 +209,15 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         q.statuses.forEach { add("status" to it) }
         q.contentRatings.forEach { add("content_rating" to it) }
         q.includeGenres.forEach { add("tag" to "${it.mbTagId}") }
-        q.excludeGenres.forEach { add("tag_not" to "${it.mbTagId}") }
+        (q.excludeGenres.map { it.mbTagId } + q.blockedTags).distinct().forEach { add("tag_not" to "$it") }
         q.yearFrom?.let { add("published_start_date_lower" to "$it") }
         q.yearTo?.let { add("published_start_date_upper" to "$it-12-31") }
         q.minRating?.let { add("rating_lower" to "$it") }
     }
+
+    /** For endpoints that only filter by rating and tag_not. schema=full brings the tags the local filters need. */
+    private fun candidateParams(q: Query): List<Pair<String, String>> =
+        q.contentRatings.map { "content_rating" to it } + q.blockedTags.map { "tag_not" to "$it" } + ("schema" to "full")
 
     private fun url(path: String, params: List<Pair<String, String>>): String =
         "$api$path".toHttpUrl().newBuilder().apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }.build().toString()

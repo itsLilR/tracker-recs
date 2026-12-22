@@ -33,13 +33,18 @@ internal suspend fun <T> io(block: () -> T): T = suspendCoroutine { cont ->
     }
 }
 
-class ApiException(message: String) : IOException(message)
+open class ApiException(message: String) : IOException(message)
+
+/** The token or username is wrong. Always shown, never papered over with the other tracker's results. */
+class AccountException(message: String) : ApiException(message)
 
 /** Spaces requests to one host so we stay under its rate limit, and retries on HTTP 429. */
 internal class Http(
     private val client: () -> OkHttpClient,
     private val minIntervalMs: Long,
     private val name: String,
+    /** True if HTTP 401/403 means a bad token (AniList also uses 403 for outages). */
+    private val usesToken: Boolean = false,
 ) {
     private val lock = Any()
     private var last = 0L
@@ -88,8 +93,8 @@ internal class Http(
                         Thread.sleep(wait * 1000)
                         attempt++
                     }
-                    res.code == 401 || res.code == 403 ->
-                        throw ApiException("$name rejected the request (HTTP ${res.code}). Check the token / username in the extension settings.")
+                    usesToken && (res.code == 401 || res.code == 403) ->
+                        throw AccountException("$name rejected your token (HTTP ${res.code}). Make a new one and paste it in the extension settings.")
                     !res.isSuccessful -> throw ApiException("$name error HTTP ${res.code}: ${errorMessage(text)}")
                     else -> return text
                 }

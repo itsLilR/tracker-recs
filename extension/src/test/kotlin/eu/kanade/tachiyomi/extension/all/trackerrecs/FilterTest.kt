@@ -1,0 +1,143 @@
+package eu.kanade.tachiyomi.extension.all.trackerrecs
+
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/**
+ * Does every filter really change and constrain the results, in every list, in both content modes?
+ * Results are checked against each title's own full record, fetched separately from the list.
+ * Live part needs LIVE_API=1; "For you" also needs ANILIST_USER (any public profile).
+ */
+class FilterTest {
+    private class Cfg(val mode: ContentMode, user: String = "") : Settings {
+        override val mangaBakaToken = System.getenv("MANGABAKA_TOKEN").orEmpty()
+        override val aniListUser = user
+        override val useMangaBaka = true
+        override val useAniList = true
+        override val allowedRatings = mode.ratings
+        override val titleLanguage = "en"
+        override val hideListed = true
+        override val seedCount = 50
+    }
+
+    private fun g(name: String) = GENRES.first { it.name == name }
+
+    @Test fun missingDataNeverSlipsThroughAFilter() {
+        val bare = Rec(mbId = 1, contentRating = "safe")
+        assertTrue(Query().matches(bare))
+        assertFalse(Query(includeGenres = listOf(g("Action"))).matches(bare))
+        assertFalse(Query(excludeGenres = listOf(g("Action"))).matches(bare))
+        assertFalse(Query(yearFrom = 2015).matches(bare))
+        assertFalse(Query(statuses = setOf("completed")).matches(bare))
+        assertFalse(Query().matches(Rec(mbId = 1)))
+    }
+
+    @Test fun blockedTagsAreNeverShown() {
+        for (mode in ContentMode.values()) for (rating in mode.ratings) {
+            val q = Query(contentRatings = mode.ratings)
+            assertTrue(q.matches(Rec(mbId = 1, contentRating = rating, genresKnown = true, tagIds = setOf(39))))
+            BLOCKED_TAGS.forEach {
+                assertFalse(q.matches(Rec(mbId = 1, contentRating = rating, genresKnown = true, tagIds = setOf(39, it))))
+            }
+        }
+        // Tags unknown: can't be checked, so not shown in NSFW mode
+        assertFalse(Query(contentRatings = ContentMode.NSFW.ratings).matches(Rec(alId = 1, contentRating = "pornographic", genresKnown = true)))
+    }
+
+    @Test fun genreNamesAndIdsAreUnique() {
+        assertEquals(GENRES.size, GENRES.map { it.name }.toSet().size)
+        assertEquals(GENRES.size, GENRES.map { it.mbTagId }.toSet().size)
+        assertTrue(GENRES.none { it.mbTagId in BLOCKED_TAGS_NSFW })
+    }
+
+    @Test fun sortsLocally() {
+        val a = Rec(mbId = 1, rating = 70.0, startDate = "2020-01-01").apply { popularityRank = 5 }
+        val b = Rec(mbId = 2, rating = 90.0, startDate = "2010-01-01").apply { popularityRank = 9 }
+        assertEquals(listOf(a, b), sortRecs(listOf(a, b), "relevance_desc"))
+        assertEquals(listOf(b, a), sortRecs(listOf(a, b), "score_desc"))
+        assertEquals(listOf(a, b), sortRecs(listOf(b, a), "popularity_asc"))
+        assertEquals(listOf(b, a), sortRecs(listOf(a, b), "published_start_date_asc"))
+        val c = Rec(alId = 3).apply { alPopularity = 100 }
+        val d = Rec(alId = 4).apply { alPopularity = 90000 }
+        assertEquals(listOf(d, c), sortRecs(listOf(c, d), "popularity_asc"))
+    }
+
+    // ------------------------------------------------------------------ live
+
+    private val client = OkHttpClient()
+
+    /** Runs one query and checks every result against its own full record. */
+    private fun check(label: String, cfg: Cfg, q: Query, rec: Recommender, mb: MangaBaka, minResults: Int = 1): List<String> {
+        val r = rec.page(q, 1).first
+        val full = mb.batch(r.mapNotNull { it.mbId })
+        val bad = r.filter { x -> 
+            val f = x.mbId?.let { full[it] } ?: x
+            // Brand-new titles with no tags yet can't be said to have an excluded genre
+            val untagged = !f.genresKnown && q.includeGenres.isEmpty() && !q.nsfw
+            !q.copy(types = emptySet(), excludeGenres = if (untagged) emptyList() else q.excludeGenres).matches(f)
+        }
+        println("CHECK %-6s %-44s %3d results, %d wrong  e.g. %s".format(cfg.mode, label, r.size, bad.size, r.take(3).joinToString(" | ") { it.title.take(28) }))
+        bad.take(5).forEach { b -> val f = full[b.mbId] ?: b; println("   WRONG ${b.url} rating=${f.contentRating} year=${f.year} status=${f.status} score=${f.rating} genres=${f.genres} because=${b.reasons}") }
+        assertTrue("$label: only ${r.size} results", r.size >= minResults)
+        assertEquals(label, emptyList<String>(), bad.map { it.title })
+        return r.map { it.url }
+    }
+
+    @Test fun liveEveryFilterInEveryList() {
+        assumeTrue(System.getenv("LIVE_API") == "1")
+        val user = System.getenv("ANILIST_USER").orEmpty()
+        val failures = ArrayList<String>()
+        for (mode in ContentMode.values()) {
+            val cfg = Cfg(mode, user)
+            // Slower than the app: this fires far more searches than a person would (limit 30/min)
+            val mb = MangaBaka(Http({ client }, 2100, "MangaBaka"), cfg)
+            val rec = Recommender(mb, AniList(Http({ client }, 1500, "AniList"), cfg), cfg)
+            fun run(label: String, q: Query, min: Int = 1): List<String> =
+                try { check(label, cfg, q, rec, mb, min) } catch (e: Throwable) { failures += "$mode $label: ${e.message}"; println("FAIL $mode $label: ${e.message}"); emptyList() }
+
+            val base = Query(contentRatings = mode.ratings)
+            val lists = ListMode.values().filter { it != ListMode.SIMILAR && (it != ListMode.FOR_YOU || user.isNotBlank()) }
+            for (list in lists) {
+                val short = list == ListMode.RISING || list == ListMode.HIDDEN_GEMS // 20 titles from the server, so may filter to none
+                val q = base.copy(mode = list)
+                val none = run("$list no filter", q)
+                val inc = run("$list +Romance", q.copy(includeGenres = listOf(g("Romance"))), if (short) 0 else 10)
+                val exc = run("$list -Romance", q.copy(excludeGenres = listOf(g("Romance"))), if (short) 0 else 10)
+                if (inc.any { it in exc }) failures += "$mode $list: include and exclude overlap"
+                if (none == inc && none.any { it in exc } || inc == exc && inc.isNotEmpty()) failures += "$mode $list: genre filter changed nothing"
+            }
+            val b = base.copy(mode = if (user.isNotBlank()) ListMode.FOR_YOU else ListMode.SEARCH)
+            run("two genres", b.copy(includeGenres = listOf(g("Romance"), g("Comedy"))))
+            run("status completed", b.copy(statuses = setOf("completed")))
+            run("years 2018-2020", b.copy(yearFrom = 2018, yearTo = 2020))
+            run("rating 75+", b.copy(minRating = 75))
+            run("everything at once", b.copy(includeGenres = listOf(g("Romance")), excludeGenres = listOf(g("Tragedy")), statuses = setOf("completed"), yearFrom = 2012, minRating = 65))
+            val orders = SORTS.map { (n, s) -> run("sort $n", b.copy(sort = s)) }
+            // "Best match" may equal "Highest rated" when there are no personal picks
+            if (orders.drop(1).toSet().size < orders.size - 1) failures += "$mode: two sorts gave the same list"
+            val seed = if (mode == ContentMode.SFW) "Frieren" else "Nana to Kaoru"
+            run("similar to $seed", base.copy(mode = ListMode.SIMILAR, text = seed))
+            run("similar +Fantasy/Romance", base.copy(mode = ListMode.SIMILAR, text = seed, includeGenres = listOf(g(if (mode == ContentMode.SFW) "Fantasy" else "Romance"))))
+            if (mode == ContentMode.NSFW) GENRES.filter { it.nsfw }.forEach { run("genre ${it.name}", b.copy(mode = ListMode.SEARCH, includeGenres = listOf(it)), 5) }
+        }
+        println("FAILURES: ${failures.size}")
+        failures.forEach { println("  $it") }
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    @Test fun liveContentModesDontOverlap() {
+        assumeTrue(System.getenv("LIVE_API") == "1")
+        val lists = ContentMode.values().map { m ->
+            val cfg = Cfg(m)
+            val mb = MangaBaka(Http({ client }, 2100, "MangaBaka"), cfg)
+            Recommender(mb, AniList(Http({ client }, 1500, "AniList"), cfg), cfg).page(Query(mode = ListMode.POPULAR, contentRatings = m.ratings), 1).first.map { it.url }
+        }
+        assertNotEquals(lists[0], lists[1])
+        assertTrue(lists[0].none { it in lists[1] })
+    }
+}

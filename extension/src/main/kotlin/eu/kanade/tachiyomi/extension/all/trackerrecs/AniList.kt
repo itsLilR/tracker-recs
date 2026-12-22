@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Date
+import java.util.Locale
 
 /** AniList GraphQL. Only public data: needs a username, no login, as long as the profile isn't private. */
 internal class AniList(private val http: Http, private val settings: Settings) {
@@ -109,7 +111,11 @@ internal class AniList(private val http: Http, private val settings: Settings) {
             "HIATUS" -> "hiatus"
             else -> null
         }
-        year = m.obj("startDate")?.int("year")
+        val start = m.obj("startDate")
+        year = start?.int("year")
+        startDate = year?.let { "%04d-%02d-%02d".format(Locale.US, it, start?.int("month") ?: 1, start?.int("day") ?: 1) }
+        alPopularity = m.int("popularity")
+        updatedAt = m.optLong("updatedAt").takeIf { it > 0 }?.let { MangaUpdates.fmt().format(Date(it * 1000)) }
         contentRating = if (m.optBoolean("isAdult")) "pornographic" else "safe"
         genres = (
             m.arr("genres").strings() +
@@ -125,7 +131,7 @@ internal class AniList(private val http: Http, private val settings: Settings) {
         res.arr("errors").objects().firstOrNull()?.let { err ->
             val msg = err.str("message").orEmpty()
             if (msg.contains("Private", ignoreCase = true)) {
-                throw ApiException("AniList: that profile is private. Make it public or turn AniList off in the extension settings.")
+                throw AccountException("AniList: that profile is private. Make it public or turn AniList off in the extension settings.")
             }
             if (res.obj("data") == null) throw ApiException("AniList: $msg")
         }
@@ -140,7 +146,8 @@ internal class AniList(private val http: Http, private val settings: Settings) {
             fragment M on Media {
               id format status countryOfOrigin isAdult averageScore meanScore genres chapters synonyms
               tags { name rank }
-              startDate { year }
+              popularity updatedAt
+              startDate { year month day }
               title { romaji english native }
               coverImage { large }
             }
