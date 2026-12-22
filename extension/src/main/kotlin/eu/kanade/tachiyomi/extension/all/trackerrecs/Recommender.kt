@@ -18,7 +18,8 @@ internal class Recommender(
     private val al: AniList,
     private val settings: Settings,
 ) {
-    class Result(val recs: List<Rec>)
+    /** [missing] = a tracker that failed, so its picks aren't in [recs]. */
+    class Result(val recs: List<Rec>, val missing: String? = null)
 
     private val results = ConcurrentHashMap<Query, Pair<Long, Result>>()
     private var mbLibrary: Pair<Long, List<MangaBaka.LibEntry>>? = null
@@ -37,7 +38,8 @@ internal class Recommender(
 
     fun page(q: Query, page: Int, pageSize: Int = 30): Pair<List<Rec>, Boolean> {
         val all = when (q.mode) {
-            ListMode.FOR_YOU -> cached(q) { forYou(q) }
+            // An incomplete list is fine for scrolling on, but opening the list again retries
+            ListMode.FOR_YOU -> cached(q, retryIncomplete = page == 1) { forYou(q) }
             ListMode.SIMILAR -> cached(q) { similar(q) }
             ListMode.RISING -> cached(q) { Result(sortRecs(mb.discover("rising", q).filter(q::matches), q.sort)) }
             ListMode.HIDDEN_GEMS -> cached(q) { Result(sortRecs(mb.discover("hidden-gems", q).filter(q::matches), q.sort)) }
@@ -80,8 +82,13 @@ internal class Recommender(
         else -> if (q.text.isBlank() && q.sort == "relevance_desc") "score_desc" else q.sort
     }
 
-    private inline fun cached(q: Query, compute: () -> Result): Result {
-        results[q]?.let { (t, r) -> if (System.currentTimeMillis() - t < CACHE_MS) return r }
+    /** When the saved list for [q] was fetched, and the list itself. */
+    fun saved(q: Query): Pair<Long, Result>? = results[q]
+
+    private inline fun cached(q: Query, retryIncomplete: Boolean = false, compute: () -> Result): Result {
+        results[q]?.let { (t, r) ->
+            if (System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null)) return r
+        }
         return compute().also { results[q] = System.currentTimeMillis() to it }
     }
 
@@ -97,13 +104,13 @@ internal class Recommender(
             )
         }
         val pool = Pool()
-        val errors = ArrayList<Throwable>()
+        val errors = LinkedHashMap<String, Throwable>()
 
         if (useMb) {
             runCatching {
                 if (q.hideListed) pool.excludeLibrary()
                 mb.forYou(settings.mangaBakaToken, q).recs.forEach(pool::add)
-            }.onFailure { if (it is AccountException) throw it else errors += it }
+            }.onFailure { if (it is AccountException) throw it else errors["MangaBaka"] = it }
         }
         if (useAl) {
             runCatching {
@@ -113,10 +120,10 @@ internal class Recommender(
                     .sortedByDescending { it.updatedAt }
                     .take(settings.seedCount)
                 addAniListRecs(pool, seeds.map { it.mediaId to it.title })
-            }.onFailure { if (it is AccountException) throw it else errors += it }
+            }.onFailure { if (it is AccountException) throw it else errors["AniList"] = it }
         }
-        if (pool.isEmpty() && errors.isNotEmpty()) throw errors.first()
-        return Result(pool.ranked(q, bothActive = useMb && useAl))
+        if (pool.isEmpty() && errors.isNotEmpty()) throw errors.values.first()
+        return Result(pool.ranked(q, bothActive = useMb && useAl), errors.keys.firstOrNull())
     }
 
     // ------------------------------------------------------------------ Similar to one title

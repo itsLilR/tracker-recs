@@ -2,7 +2,10 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 import android.app.Application
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
+import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
@@ -49,8 +52,10 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
     private fun contentMode(): ContentMode = ContentMode.of(prefs.getString(KEY_CONTENT, null))
 
-    private val mangaBaka by lazy { MangaBaka(Http({ client }, minIntervalMs = 400, name = "MangaBaka", usesToken = true), settings) }
-    private val aniList by lazy { AniList(Http({ client }, minIntervalMs = 800, name = "AniList"), settings) }
+    private val mangaBakaHttp = Http({ client }, minIntervalMs = 400, name = "MangaBaka", usesToken = true)
+    private val aniListHttp = Http({ client }, minIntervalMs = 800, name = "AniList")
+    private val mangaBaka by lazy { MangaBaka(mangaBakaHttp, settings) }
+    private val aniList by lazy { AniList(aniListHttp, settings) }
     private val mangaUpdates by lazy { MangaUpdates(Http({ client }, minIntervalMs = 1000, name = "MangaUpdates")) }
     private val recommender by lazy { Recommender(mangaBaka, aniList, settings) }
 
@@ -64,14 +69,49 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
         val f = if (filters.isEmpty()) getFilterList() else filters
+        f.filterIsInstance<RefreshFilter>().firstOrNull { it.state }?.let {
+            it.state = false
+            refresh()
+        }
         return list(f.toQuery(query, settings, ListMode.FOR_YOU), page)
+    }
+
+    private fun refresh() {
+        recommender.clearCache()
+        mangaBakaHttp.clear()
+        aniListHttp.clear()
     }
 
     override fun getFilterList(): FilterList = buildFilters(settings)
 
     private suspend fun list(q: Query, page: Int): MangasPage = io {
+        val start = System.currentTimeMillis()
         val (recs, hasNext) = recommender.page(q, page)
+        // Only a nicety, so it must never break the list itself
+        if (q.mode == ListMode.FOR_YOU && page == 1) runCatching { tellFreshness(q, start) }
         MangasPage(recs.map { it.toSManga() }, hasNext)
+    }
+
+    /** Urls of picks that weren't in the previous fetch; marked in their description. */
+    @Volatile private var newPicks: Set<String> = emptySet()
+
+    private fun tellFreshness(q: Query, start: Long) {
+        val (fetchedAt, result) = recommender.saved(q) ?: return
+        val age = (start - fetchedAt).takeIf { it > 0 }
+        var newCount: Int? = null
+        // Only complete, unfiltered lists are comparable with each other
+        if (age == null && result.missing == null && q == defaultQuery(settings, ListMode.FOR_YOU)) {
+            val key = KEY_LAST_PICKS + contentMode().key
+            val now = result.recs.map { it.url }.toSet()
+            prefs.getStringSet(key, null)?.let { before ->
+                newPicks = now - before
+                newCount = newPicks.size
+            }
+            prefs.edit().putStringSet(key, now).apply()
+        }
+        if (!prefs.getBoolean(KEY_MESSAGES, true)) return
+        val text = Freshness.message(age, result.missing, newCount)
+        Handler(Looper.getMainLooper()).post { runCatching { Toast.makeText(appContext(), text, Toast.LENGTH_LONG).show() } }
     }
 
     // ------------------------------------------------------------------ details
@@ -168,6 +208,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             r.status?.replaceFirstChar { it.uppercase() },
             r.chapters?.let { "$it ch" },
         ).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { appendLine(it) }
+        if (url in newPicks) appendLine("New since your last refresh")
         recommender.why[url]?.let { appendLine(it) }
         if (r.altTitles.isNotEmpty()) appendLine("Also known as: " + r.altTitles.take(6).joinToString(" / "))
         appendLine()
@@ -265,6 +306,13 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             summary = "%s"
             setOnPreferenceChangeListener(clear)
         }.also(screen::addPreference)
+
+        SwitchPreferenceCompat(ctx).apply {
+            key = KEY_MESSAGES
+            title = "Say how fresh the picks are"
+            summary = "Short message when For you opens: new, nothing new, or saved from earlier"
+            setDefaultValue(true)
+        }.also(screen::addPreference)
     }
 
     private fun tokenSummary(token: String) =
@@ -279,6 +327,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"
+        private const val KEY_MESSAGES = "freshness_messages"
+        private const val KEY_LAST_PICKS = "last_picks_"
 
         private fun appContext(): Application =
             Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as Application

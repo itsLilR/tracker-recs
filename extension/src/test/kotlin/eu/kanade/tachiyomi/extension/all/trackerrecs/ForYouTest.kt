@@ -55,10 +55,40 @@ class ForYouTest {
         override val seedCount = 25
     }
 
-    private fun titles(q: Query): List<String> {
-        val mb = MangaBaka(Http({ client }, 0, "MangaBaka", usesToken = true), settings)
-        val al = AniList(Http({ client }, 0, "AniList"), settings)
-        return Recommender(mb, al, settings).page(q, 1).first.map { it.title }
+    private val mbHttp = Http({ client }, 0, "MangaBaka", usesToken = true)
+
+    private fun recommender(s: Settings = settings) =
+        Recommender(MangaBaka(mbHttp, s), AniList(Http({ client }, 0, "AniList"), s), s)
+
+    private fun titles(q: Query): List<String> = recommender().page(q, 1).first.map { it.title }
+
+    @Test fun savedPicksAreReusedUntilRefreshed() {
+        val r = recommender()
+        r.page(Query(), 1)
+        val sent = requests.size
+        r.page(Query(), 1)
+        assertEquals("second open must use saved picks", sent, requests.size)
+        r.clearCache()
+        mbHttp.clear()
+        r.page(Query(), 1)
+        assertEquals("refresh must ask for everything again", sent * 2, requests.size)
+    }
+
+    @Test fun missingTrackerIsReportedAndRetried() {
+        // The canned client has no AniList replies, so AniList fails
+        val r = recommender(object : Settings by settings { override val aniListUser = "x" })
+        r.page(Query(), 1)
+        assertEquals("AniList", r.saved(Query())!!.second.missing)
+        val sent = requests.size
+        r.page(Query(), 1)
+        assertTrue("opening again retries", requests.size > sent)
+    }
+
+    @Test fun freshnessMessages() {
+        assertEquals("Picks updated just now: 3 new", Freshness.message(null, null, 3))
+        assertEquals("Picks updated just now: nothing new since last time", Freshness.message(null, null, 0))
+        assertTrue("12 min ago" in Freshness.message(12 * 60_000L + 5, null, null))
+        assertTrue("AniList didn't respond" in Freshness.message(null, "AniList", null))
     }
 
     private val action = GENRES.first { it.name == "Action" }

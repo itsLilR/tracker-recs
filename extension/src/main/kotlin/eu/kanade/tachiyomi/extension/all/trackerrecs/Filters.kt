@@ -57,6 +57,9 @@ internal class ContentFilter(allowed: List<String>) : Filter.Group<Check>(
     allowed.map { Check(it, RATING_NAMES[it] ?: it, true) },
 )
 
+/** Unticked again by the source once used, so it only ever refreshes once. */
+internal class RefreshFilter : Filter.CheckBox("Refresh now (don't use saved picks)", false)
+
 internal class HideListedFilter(state: Boolean) : Filter.CheckBox("Hide titles already on my lists", state)
 internal class UseMangaBakaFilter : Filter.CheckBox("Use MangaBaka", true)
 internal class UseAniListFilter : Filter.CheckBox("Use AniList", true)
@@ -64,6 +67,7 @@ internal class UseAniListFilter : Filter.CheckBox("Use AniList", true)
 internal fun buildFilters(settings: Settings): FilterList = FilterList(
     buildList {
         add(Filter.Header("\"For you\" shows your picks first, then more titles matching the filters"))
+        add(RefreshFilter())
         add(ListFilter())
         add(SortFilter())
         add(Filter.Separator())

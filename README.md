@@ -10,6 +10,7 @@ normal source (global search or Migrate).
 * Ranking uses the trackers' **community rating**, never your own scores
 * Placeholder chapters (real numbers and release dates from MangaUpdates where known), so a title in your library can be migrated to a real source with read progress matched by chapter number
 * Content setting: SFW (safe, suggestive, erotica) or NSFW only (pornographic)
+* Says how fresh the *For you* picks are when it opens; Filter → *Refresh now* fetches new ones
 * Filters: list, sort, type, status, genres (include/exclude), release years, minimum rating,
   content rating, hide titles already on your lists
 

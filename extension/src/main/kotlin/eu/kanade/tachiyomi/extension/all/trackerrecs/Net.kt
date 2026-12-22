@@ -52,13 +52,19 @@ internal class Http(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?) = size > 120
     }
 
+    /** Forgets saved replies, so the next requests really go out. */
+    fun clear() = synchronized(cache) { cache.clear() }
+
     fun get(url: String, headers: Map<String, String> = emptyMap(), cacheMs: Long = 0): String {
         if (cacheMs > 0) {
             synchronized(cache) { cache[url] }?.let { (t, body) ->
                 if (System.currentTimeMillis() - t < cacheMs) return body
             }
         }
-        val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        val req = Request.Builder().url(url)
+            .header("Cache-Control", "no-cache") // skip the app's own HTTP cache; ours is above
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
         val body = execute(req)
         if (cacheMs > 0) synchronized(cache) { cache[url] = System.currentTimeMillis() to body }
         return body
