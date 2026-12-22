@@ -14,7 +14,7 @@ normal source (global search or Migrate).
 * Sort any list, *For you* included, by popular this week or this month
 * NSFW mode has its own genres, and can show only doujinshi or only manga / manhwa
 * NSFW *For you* is based on the adult titles on your MangaBaka list, and favours the tags they share
-* *Never show*: genres to leave out of every list
+* *Never show* setting: genres kept out of every list and out of the filter (Boys Love by default)
 * Any MangaBaka tag without a tick box can be typed under *Other genres*
 * Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
 * Filters: list, sort, type, status, genres (include/exclude), release years, minimum community score,

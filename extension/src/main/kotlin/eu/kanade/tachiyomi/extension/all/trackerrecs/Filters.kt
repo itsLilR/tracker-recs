@@ -70,15 +70,16 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         add(Filter.Header("\"For you\" shows your picks first, then all other titles matching the filters"))
         add(RefreshFilter())
         val nsfw = "pornographic" in settings.allowedRatings
+        fun offered(kind: GenreKind) = genresFor(kind, nsfw) - settings.neverShow.toSet()
         if (nsfw) add(NsfwShowFilter(settings.nsfwShow))
         add(ListFilter())
         add(SortFilter())
         add(Filter.Separator())
         add(TypeFilter())
         add(StatusFilter())
-        if (nsfw) add(GenreFilter("NSFW genres", genresFor(GenreKind.NSFW, nsfw)))
-        add(GenreFilter(if (nsfw) "Story genres" else "Genres", genresFor(GenreKind.STORY, nsfw)))
-        if (!nsfw) add(GenreFilter("Mature genres", genresFor(GenreKind.MATURE, nsfw)))
+        if (nsfw) add(GenreFilter("NSFW genres", offered(GenreKind.NSFW)))
+        add(GenreFilter(if (nsfw) "Story genres" else "Genres", offered(GenreKind.STORY)))
+        if (!nsfw) add(GenreFilter("Mature genres", offered(GenreKind.MATURE)))
         add(Filter.Header("Type any other genre or tag below. Commas between them, - in front to exclude"))
         add(OtherGenresFilter())
         add(YearFrom())
@@ -111,6 +112,9 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
             )
             is OtherGenresFilter -> if (f.state.isNotBlank()) {
                 val (include, exclude) = OtherGenres.parse(f.state, tags, if ("pornographic" in settings.allowedRatings) BLOCKED_TAGS_NSFW else BLOCKED_TAGS)
+                include.firstOrNull { g -> settings.neverShow.any { it == g || g.mbTagId in it.subTags } }?.let {
+                    throw ApiException("\"${it.name}\" is hidden. Untick it under Never show in this extension's settings to see it.")
+                }
                 q = q.copy(includeGenres = (q.includeGenres + include).distinct(), excludeGenres = (q.excludeGenres + exclude).distinct())
             }
             is NsfwShowFilter -> show = NsfwShow.values()[f.state]

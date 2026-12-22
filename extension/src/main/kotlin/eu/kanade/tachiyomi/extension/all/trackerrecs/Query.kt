@@ -126,17 +126,16 @@ data class Query(
         )
     }
 
-    /** Leaves out [genres], except any asked for in the filter. */
-    fun without(genres: Collection<Genre>): Query =
-        copy(excludeGenres = (excludeGenres + genres.filter { it !in includeGenres }).distinct())
-
-    private fun Rec.has(g: Genre) = tagIds?.any { it == g.mbTagId || it in g.subTags } == true || g.name in genres || g.aniList.any { it in genres }
+    /** Leaves out [genres], whatever else is asked for. */
+    fun without(genres: Collection<Genre>): Query = copy(excludeGenres = (excludeGenres + genres).distinct())
 
     companion object {
         /** Novels can't be read in a manga reader, so they're off unless ticked. */
         val DEFAULT_TYPES = TYPES.map { it.first }.filter { it != "novel" }.toSet()
     }
 }
+
+fun Rec.has(g: Genre) = tagIds?.any { it == g.mbTagId || it in g.subTags } == true || g.name in genres || g.aniList.any { it in genres }
 
 /** Settings the logic needs. Implemented over SharedPreferences by the source. */
 interface Settings {
@@ -150,7 +149,7 @@ interface Settings {
     val hideListed: Boolean
     /** What NSFW mode shows unless the filter says otherwise. */
     val nsfwShow: NsfwShow get() = NsfwShow.ALL
-    /** Genres left out of every list unless the filter asks for them. */
+    /** Genres left out of every list and of the filter. */
     val neverShow: List<Genre> get() = emptyList()
     val seedCount: Int
 }

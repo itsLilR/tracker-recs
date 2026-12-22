@@ -113,7 +113,7 @@ internal class Recommender(
         if (useMb) {
             runCatching {
                 if (q.hideListed) pool.excludeLibrary()
-                if (q.nsfw) liked = adultTitles().takeIf { it.size >= MIN_LIKED }.orEmpty()
+                if (q.nsfw) liked = adultTitles().filter { r -> settings.neverShow.none(r::has) }.takeIf { it.size >= MIN_LIKED }.orEmpty()
                 if (liked.isNotEmpty()) adultPicks(pool, liked, q, withAniList = useAl)
                 // Based on the whole list, which is mostly not adult, so it counts for less here
                 val weight = if (liked.isEmpty()) 1.0 else 0.5
@@ -155,7 +155,7 @@ internal class Recommender(
         val turn = System.currentTimeMillis() / DAY_MS + refreshes
         val seeds = liked.sortedBy { it.mbId }.shuffled(Random(turn)).sortedByDescending(q::matches).take(ADULT_SEEDS)
         seeds.forEach { seed -> mb.related(seed.mbId!!, q).forEach { it.because += seed.title; adder(it) } }
-        Taste.favourites(liked, FAVOURITES).forEach { g ->
+        (Taste.favourites(liked, FAVOURITES) - q.excludeGenres.toSet()).forEach { g ->
             runCatching { mb.withGenre(g, q) }.getOrDefault(emptyList()).forEach(adder)
         }
         if (withAniList) runCatching { addAniListRecs(adder, liked.mapNotNull { r -> r.alId?.let { it to r.title } }.take(50)) }

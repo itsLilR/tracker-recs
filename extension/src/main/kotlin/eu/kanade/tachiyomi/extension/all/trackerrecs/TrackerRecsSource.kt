@@ -49,7 +49,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val titleLanguage get() = prefs.getString(KEY_TITLE_LANG, "en") ?: "en"
         override val hideListed get() = prefs.getBoolean(KEY_HIDE_LISTED, true)
         override val nsfwShow get() = NsfwShow.of(prefs.getString(KEY_NSFW_SHOW, null))
-        override val neverShow get() = neverShown(prefs.getStringSet(KEY_NEVER, null).orEmpty())
+        override val neverShow get() = neverShown(neverIds())
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
     }
 
@@ -305,10 +305,12 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         MultiSelectListPreference(ctx).apply {
             key = KEY_NEVER
             title = "Never show"
-            entries = NEVER_SHOW_CHOICES.map { it.name }.toTypedArray()
-            entryValues = NEVER_SHOW_CHOICES.map { it.mbTagId.toString() }.toTypedArray()
-            setDefaultValue(emptySet<String>())
-            summary = neverSummary(prefs.getStringSet(KEY_NEVER, null).orEmpty())
+            // What's hidden now comes first
+            val choices = NEVER_SHOW_CHOICES.sortedBy { it.mbTagId.toString() !in neverIds() }
+            entries = choices.map { it.name }.toTypedArray()
+            entryValues = choices.map { it.mbTagId.toString() }.toTypedArray()
+            setDefaultValue(neverIds())
+            summary = neverSummary(neverIds())
             dialogTitle = "Never show"
             setOnPreferenceChangeListener { p, v ->
                 p.summary = neverSummary((v as Set<*>).map { it.toString() })
@@ -345,11 +347,15 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         }.also(screen::addPreference)
     }
 
+    /** 1.6.9 had no default and may have saved an empty choice, so its choice is added to the default. */
+    private fun neverIds(): Set<String> = prefs.getStringSet(KEY_NEVER, null)
+        ?: (prefs.getStringSet(KEY_NEVER_169, null).orEmpty() + NEVER_SHOW_DEFAULT.map { it.mbTagId.toString() })
+
     /** Saved as tag ids, so a genre can be reworded without losing the choice. */
     private fun neverShown(ids: Collection<String>) = NEVER_SHOW_CHOICES.filter { it.mbTagId.toString() in ids }
 
     private fun neverSummary(ids: Collection<String>) =
-        if (ids.isEmpty()) "Genres to leave out of every list, unless ticked in the filter" else neverShown(ids).joinToString { it.name }
+        if (ids.isEmpty()) "Nothing hidden. Tick genres to keep them out of every list" else neverShown(ids).joinToString { it.name }
 
     private fun tokenSummary(token: String) =
         if (token.isBlank()) "Not set" else "Set ✓"
@@ -361,7 +367,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_USE_AL = "use_anilist"
         private const val KEY_CONTENT = "content_mode"
         private const val KEY_NSFW_SHOW = "nsfw_show"
-        private const val KEY_NEVER = "never_show"
+        private const val KEY_NEVER = "never_show_genres"
+        private const val KEY_NEVER_169 = "never_show"
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"

@@ -8,6 +8,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -38,14 +39,41 @@ class TasteTest {
         assertEquals(listOf("Gyaru"), Taste.favourites(liked, 4).map { it.name })
     }
 
-    @Test fun neverShowAppliesUnlessAskedFor() {
-        val cfg = object : Cfg() { override val neverShow = listOf(g("Netorare"), g("Rape")) }
-        assertEquals(cfg.neverShow, defaultQuery(cfg, ListMode.FOR_YOU).excludeGenres)
+    @Test fun neverShowIsGoneEverywhere() {
+        val cfg = object : Cfg() { override val neverShow = listOf(g("Boys Love"), g("Rape")) }
+        for (mode in ListMode.values()) assertEquals(cfg.neverShow, defaultQuery(cfg, mode).excludeGenres)
         val f = buildFilters(cfg)
-        assertEquals(cfg.neverShow, f.toQuery("", cfg, ListMode.FOR_YOU).excludeGenres)
-        f.filterIsInstance<GenreFilter>().flatMap { it.state }.first { it.genre == g("Netorare") }.state = 1
-        assertEquals(listOf("Rape"), f.toQuery("", cfg, ListMode.FOR_YOU).excludeGenres.map { it.name })
+        assertEquals(cfg.neverShow, f.toQuery("some title", cfg, ListMode.FOR_YOU).excludeGenres)
+        assertFalse(f.filterIsInstance<GenreFilter>().flatMap { it.state }.any { it.genre in cfg.neverShow })
+        val tags = listOf(OtherGenres.Tag(305, "Danmei", 9))
+        for (typed in listOf("Yaoi", "boys love", "Danmei")) {
+            f.filterIsInstance<OtherGenresFilter>().first().state = typed
+            assertTrue("is hidden" in assertThrows(ApiException::class.java) { f.toQuery("", cfg, ListMode.FOR_YOU) { tags } }.message!!)
+        }
+        val q = defaultQuery(cfg, ListMode.FOR_YOU)
+        for (tag in listOf(180, 16, 23, 305)) assertFalse(q.matches(Rec(mbId = 1, contentRating = "pornographic", genresKnown = true, tagIds = setOf(10, tag))))
+        assertFalse("AniList's name for it", q.matches(Rec(alId = 1, contentRating = "pornographic", genresKnown = true, tagIds = setOf(10), genres = setOf("Boys' Love"))))
+        assertEquals(listOf("Boys Love"), NEVER_SHOW_DEFAULT.map { it.name })
         assertEquals(NEVER_SHOW_CHOICES.size, NEVER_SHOW_CHOICES.map { it.name }.toSet().size)
+    }
+
+    /** Checks full records, in every list and both modes, that no BL is left. */
+    @Test fun liveNoHiddenGenres() {
+        assumeTrue(System.getenv("LIVE_API") == "1")
+        val c = OkHttpClient()
+        val bl = g("Boys Love")
+        for (mode in ContentMode.values()) {
+            val cfg = object : Cfg(mode) { override val neverShow = NEVER_SHOW_DEFAULT }
+            val mb = MangaBaka(Http({ c }, 2100, "MangaBaka"), cfg)
+            val rec = Recommender(mb, AniList(Http({ c }, 1500, "AniList"), cfg), cfg)
+            for (list in ListMode.values().filter { it != ListMode.FOR_YOU }) for (page in 1..2) {
+                val q = defaultQuery(cfg, list).copy(text = if (list == ListMode.SIMILAR) "Citrus" else "")
+                val got = rec.page(q, page).first
+                val full = mb.batch(got.mapNotNull { it.mbId }).values
+                println("NOBL $mode $list p$page: ${got.size} titles, ${full.count { it.has(bl) }} BL")
+                assertTrue(full.none { it.has(bl) })
+            }
+        }
     }
 
     // ---- For you against canned replies: 1-3 adult and liked, 4 adult but dropped, 5 safe, 6 blocked

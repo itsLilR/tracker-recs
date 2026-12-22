@@ -128,7 +128,7 @@ val GENRES = listOf(
     Genre("School Life", 42, setOf("School", "School Life")),
     Genre("Iyashikei", 346, setOf("Iyashikei")),
     Genre("Harem", 20, setOf("Female Harem", "Male Harem", "Harem")),
-    Genre("Boys Love", 180, setOf("Boys' Love", "Boys Love", "Yaoi"), subTags = setOf(16)),
+    Genre("Boys Love", 180, setOf("Boys' Love", "Boys Love", "Yaoi", "Shounen Ai"), subTags = setOf(16, 23, 104, 305, 432, 1947)),
     Genre("Girls Love", 4, setOf("Yuri", "Girls Love"), subTags = setOf(33)),
     Genre("Shounen", 38, setOf("Shounen")),
     Genre("Seinen", 8, setOf("Seinen")),
@@ -189,6 +189,9 @@ fun genresFor(kind: GenreKind, nsfwMode: Boolean): List<Genre> = when (kind) {
 /** What the "Never show" setting offers: every genre, plus one that is only worth hiding. */
 val NEVER_SHOW_CHOICES = GENRES.filter { it != DOUJINSHI }.sortedBy { it.kind != GenreKind.NSFW } +
     Genre("Rape", 95, setOf("Rape"), kind = GenreKind.NSFW)
+
+/** Hidden until the setting is changed. */
+val NEVER_SHOW_DEFAULT = GENRES.filter { it.name == "Boys Love" }
 
 /** What NSFW mode shows. MangaBaka tags doujinshi, and gives most untagged ones the type "other". */
 enum class NsfwShow(val key: String, val label: String) {
