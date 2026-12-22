@@ -15,9 +15,11 @@ import org.junit.Test
 class ForYouTest {
     private val requests = ArrayList<Request>()
     private var forYouStatus = 200
+    private var failures = 0 // how many For you requests fail with [forYouStatus]; 0 = all
 
     private fun series(id: Int, tag: Int, name: String, rating: Int) =
         """{"id":$id,"titles":[{"title":"T$id","language":"en","is_primary":true}],"type":"manga","status":"completed","content_rating":"safe",
+           "popularity":{"global":{"current":100,"history":{"1w":${mapOf(11 to 120, 13 to 300)[id]}}}},
            "rating":$rating,"published":{"start_date":"20$id-01-01"},"tags":[{"id":$tag,"name":"$name","is_genre":true}]}"""
 
     private val all = mapOf(
@@ -40,6 +42,7 @@ class ForYouTest {
             else -> """{"data":[${all[13]},${series(20, 39, "Action", 60)}],"pagination":{"next":null}}"""
         }
         val code = if (path.endsWith("/my/series/recommendations")) forYouStatus else 200
+        if (code != 200 && failures > 0 && --failures == 0) forYouStatus = 200
         Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(code).message("x")
             .body(body.toResponseBody("application/json".toMediaType())).build()
     }.build()
@@ -78,7 +81,7 @@ class ForYouTest {
         // The canned client has no AniList replies, so AniList fails
         val r = recommender(object : Settings by settings { override val aniListUser = "x" })
         r.page(Query(), 1)
-        assertEquals("AniList", r.saved(Query())!!.second.missing)
+        assertTrue(r.saved(Query())!!.second.missing!!.startsWith("AniList ("))
         val sent = requests.size
         r.page(Query(), 1)
         assertTrue("opening again retries", requests.size > sent)
@@ -88,7 +91,34 @@ class ForYouTest {
         assertEquals("Picks updated just now: 3 new", Freshness.message(null, null, 3))
         assertEquals("Picks updated just now: nothing new since last time", Freshness.message(null, null, 0))
         assertTrue("12 min ago" in Freshness.message(12 * 60_000L + 5, null, null))
-        assertTrue("AniList didn't respond" in Freshness.message(null, "AniList", null))
+        assertEquals("No picks from AniList (timed out). Open the list again to retry", Freshness.message(null, "AniList (timed out)", null))
+    }
+
+    @Test fun briefServerErrorIsRetried() {
+        forYouStatus = 503
+        failures = 1
+        val r = recommender()
+        assertEquals("T11", r.page(Query(), 1).first.first().title)
+        assertEquals(null, r.saved(Query())!!.second.missing)
+    }
+
+    @Test fun lastingErrorSaysWhy() {
+        forYouStatus = 503
+        val e = assertThrows(ApiException::class.java) { titles(Query()) }
+        assertEquals("server error 503", reasonOf(e))
+        assertEquals("timed out", reasonOf(java.net.SocketTimeoutException()))
+    }
+
+    @Test fun trendSortAppliesToPicksThenMore() {
+        assertEquals(listOf("T13", "T11", "T12", "T20"), titles(Query(sort = "trending_7d")))
+        val more = requests.last { it.url.encodedPath.endsWith("/series/search") }
+        assertEquals("trending_7d", more.url.queryParameter("sort_by"))
+    }
+
+    @Test fun pageWithNoMatchIsSkippedNotShownUnfiltered() {
+        // Search only ever returns Action titles here
+        val q = Query(mode = ListMode.SEARCH, includeGenres = listOf(GENRES.first { it.name == "Romance" }))
+        assertEquals(emptyList<String>(), titles(q))
     }
 
     private val action = GENRES.first { it.name == "Action" }

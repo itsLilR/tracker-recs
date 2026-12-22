@@ -23,15 +23,13 @@ internal class StatusFilter : Filter.Group<Check>(
 
 internal class GenreTri(val genre: Genre) : Filter.TriState(genre.name)
 
-internal class GenreFilter(nsfw: Boolean) : Filter.Group<GenreTri>(
-    "Genres (tap twice to exclude)",
-    GENRES.filter { !it.nsfw && !(nsfw && it.name in SFW_ONLY_GENRES) }.map { GenreTri(it) },
+internal class GenreFilter(title: String, genres: List<Genre>) : Filter.Group<GenreTri>(
+    "$title (tap twice to exclude)",
+    genres.map { GenreTri(it) },
 )
 
-internal class NsfwGenreFilter : Filter.Group<GenreTri>(
-    "NSFW genres (tap twice to exclude)",
-    GENRES.filter { it.nsfw }.map { GenreTri(it) },
-)
+internal class NsfwShowFilter(default: NsfwShow) :
+    Filter.Select<String>("Show", NsfwShow.values().map { it.label }.toTypedArray(), default.ordinal)
 
 internal class YearFrom : Filter.Text("Released from year (e.g. 2015)")
 internal class YearTo : Filter.Text("Released up to year")
@@ -68,14 +66,16 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
     buildList {
         add(Filter.Header("\"For you\" shows your picks first, then more titles matching the filters"))
         add(RefreshFilter())
+        val nsfw = "pornographic" in settings.allowedRatings
+        if (nsfw) add(NsfwShowFilter(settings.nsfwShow))
         add(ListFilter())
         add(SortFilter())
         add(Filter.Separator())
         add(TypeFilter())
         add(StatusFilter())
-        val nsfw = "pornographic" in settings.allowedRatings
-        add(GenreFilter(nsfw))
-        if (nsfw) add(NsfwGenreFilter())
+        if (nsfw) add(GenreFilter("NSFW genres", genresFor(GenreKind.NSFW, nsfw)))
+        add(GenreFilter(if (nsfw) "Story genres" else "Genres", genresFor(GenreKind.STORY, nsfw)))
+        if (!nsfw) add(GenreFilter("Mature genres", genresFor(GenreKind.MATURE, nsfw)))
         add(YearFrom())
         add(YearTo())
         add(MinRatingFilter())
@@ -88,7 +88,8 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
 )
 
 internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: ListMode): Query {
-    var q = defaultQuery(settings, defaultMode).copy(text = text.trim())
+    var q = plainQuery(settings, defaultMode).copy(text = text.trim())
+    var show = settings.nsfwShow
     var modeTouched = false
     for (f in this) {
         when (f) {
@@ -103,10 +104,7 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
                 includeGenres = q.includeGenres + f.state.filter { it.isIncluded() }.map { it.genre },
                 excludeGenres = q.excludeGenres + f.state.filter { it.isExcluded() }.map { it.genre },
             )
-            is NsfwGenreFilter -> q = q.copy(
-                includeGenres = q.includeGenres + f.state.filter { it.isIncluded() }.map { it.genre },
-                excludeGenres = q.excludeGenres + f.state.filter { it.isExcluded() }.map { it.genre },
-            )
+            is NsfwShowFilter -> show = NsfwShow.values()[f.state]
             is YearFrom -> q = q.copy(yearFrom = f.state.trim().toIntOrNull())
             is YearTo -> q = q.copy(yearTo = f.state.trim().toIntOrNull())
             is MinRatingFilter -> q = q.copy(minRating = RATINGS[f.state])
@@ -123,10 +121,12 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
     if (!modeTouched) q = q.copy(mode = if (q.text.isBlank()) defaultMode else ListMode.SEARCH)
     // Never outside the content setting; nothing ticked = everything it allows
     q = q.copy(contentRatings = q.contentRatings.filter { it in settings.allowedRatings }.ifEmpty { settings.allowedRatings })
-    return q
+    return q.show(show)
 }
 
-internal fun defaultQuery(settings: Settings, mode: ListMode) = Query(
+internal fun defaultQuery(settings: Settings, mode: ListMode) = plainQuery(settings, mode).show(settings.nsfwShow)
+
+private fun plainQuery(settings: Settings, mode: ListMode) = Query(
     mode = mode,
     contentRatings = settings.allowedRatings,
     hideListed = settings.hideListed,

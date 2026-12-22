@@ -68,6 +68,29 @@ internal class AniList(private val http: Http, private val settings: Settings) {
         return out
     }
 
+    /**
+     * How many readers each title gained over the last [days] days, from AniList's daily counts. Counts back from
+     * two days ago, the newest day that's always complete. Titles AniList has no counts for are left out.
+     */
+    fun readersGained(ids: List<Int>, days: Int): Map<Int, Int> {
+        val day = 86_400L
+        val end = System.currentTimeMillis() / 1000 / day * day - 2 * day
+        fun on(alias: String, chunk: List<Int>, start: Long) =
+            "$alias: Page(perPage: 50) { mediaTrends(mediaId_in: $chunk, date_greater: ${start - 1}, date_lesser: ${start + day}) { mediaId popularity } }"
+        val out = HashMap<Int, Int>()
+        ids.distinct().chunked(50).chunked(4).forEach { group ->
+            val parts = group.flatMapIndexed { i, chunk -> listOf(on("now$i", chunk, end), on("then$i", chunk, end - days * day)) }
+            val data = gql("{ ${parts.joinToString(" ")} }", JSONObject(), cacheMs = 60 * 60 * 1000L)
+            fun counts(alias: String) = data.obj(alias)?.arr("mediaTrends").objects()
+                .mapNotNull { t -> t.int("popularity")?.let { t.getInt("mediaId") to it } }.toMap()
+            group.indices.forEach { i ->
+                val then = counts("then$i")
+                counts("now$i").forEach { (id, n) -> then[id]?.let { out[id] = n - it } }
+            }
+        }
+        return out
+    }
+
     fun media(id: Int): Rec {
         val query = """
             query (${'$'}id: Int) { Media(id: ${'$'}id, type: MANGA) { ...M description(asHtml: false)

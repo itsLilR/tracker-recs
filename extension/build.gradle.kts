@@ -13,7 +13,7 @@ plugins {
 //  - extVersion: bump on every release so the app offers the update.
 // ---------------------------------------------------------------------------------------------
 val extLib = "1.6"
-val extVersion = 6
+val extVersion = 7
 val extName = "Tracker Recs"
 val pkgSuffix = "all.trackerrecs"
 
@@ -102,6 +102,7 @@ dependencies {
     compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     // JSON is parsed with Android's built-in org.json, so we don't depend on the app's serialization version.
 
+    testImplementation(project(":stub"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
     testImplementation("org.jetbrains.kotlin:kotlin-stdlib:2.2.21")

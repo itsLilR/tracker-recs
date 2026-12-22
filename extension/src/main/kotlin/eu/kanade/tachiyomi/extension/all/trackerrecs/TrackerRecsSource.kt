@@ -47,12 +47,13 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val allowedRatings get() = contentMode().ratings
         override val titleLanguage get() = prefs.getString(KEY_TITLE_LANG, "en") ?: "en"
         override val hideListed get() = prefs.getBoolean(KEY_HIDE_LISTED, true)
+        override val nsfwShow get() = NsfwShow.of(prefs.getString(KEY_NSFW_SHOW, null))
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
     }
 
     private fun contentMode(): ContentMode = ContentMode.of(prefs.getString(KEY_CONTENT, null))
 
-    private val mangaBakaHttp = Http({ client }, minIntervalMs = 400, name = "MangaBaka", usesToken = true)
+    private val mangaBakaHttp = Http({ client }, minIntervalMs = 700, name = "MangaBaka", usesToken = true)
     private val aniListHttp = Http({ client }, minIntervalMs = 800, name = "AniList")
     private val mangaBaka by lazy { MangaBaka(mangaBakaHttp, settings) }
     private val aniList by lazy { AniList(aniListHttp, settings) }
@@ -101,7 +102,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         var newCount: Int? = null
         // Only complete, unfiltered lists are comparable with each other
         if (age == null && result.missing == null && q == defaultQuery(settings, ListMode.FOR_YOU)) {
-            val key = KEY_LAST_PICKS + contentMode().key
+            val key = KEY_LAST_PICKS + contentMode().key + if (q.nsfw && settings.nsfwShow != NsfwShow.ALL) "_" + settings.nsfwShow.key else ""
             val now = result.recs.map { it.url }.toSet()
             prefs.getStringSet(key, null)?.let { before ->
                 newPicks = now - before
@@ -288,6 +289,16 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         }.also(screen::addPreference)
 
         ListPreference(ctx).apply {
+            key = KEY_NSFW_SHOW
+            title = "NSFW mode shows"
+            entries = NsfwShow.values().map { it.label }.toTypedArray()
+            entryValues = NsfwShow.values().map { it.key }.toTypedArray()
+            setDefaultValue(NsfwShow.ALL.key)
+            summary = "%s"
+            setOnPreferenceChangeListener(clear)
+        }.also(screen::addPreference)
+
+        ListPreference(ctx).apply {
             key = KEY_TITLE_LANG
             title = "Title language"
             entries = arrayOf("English", "Romaji", "Native")
@@ -324,6 +335,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_USE_MB = "use_mangabaka"
         private const val KEY_USE_AL = "use_anilist"
         private const val KEY_CONTENT = "content_mode"
+        private const val KEY_NSFW_SHOW = "nsfw_show"
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"

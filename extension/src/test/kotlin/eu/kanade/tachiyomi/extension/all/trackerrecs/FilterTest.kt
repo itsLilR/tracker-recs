@@ -67,7 +67,63 @@ class FilterTest {
         assertEquals(listOf(d, c), sortRecs(listOf(c, d), "popularity_asc"))
     }
 
+    @Test fun trendSortUsesReadersGainedThenRank() {
+        val a = Rec(alId = 1)
+        val b = Rec(alId = 2)
+        val c = Rec(mbId = 3).apply { popularityRank = 50; rankWeekAgo = 100; rankMonthAgo = 40 }
+        val d = Rec(mbId = 4).apply { popularityRank = 10050; rankWeekAgo = 10100; rankMonthAgo = 20000 }
+        val none = Rec(mbId = 5)
+        assertEquals(listOf(b, a), sortByTrend(listOf(a, b), 7, mapOf(1 to 5, 2 to 900)))
+        assertEquals(listOf(c, d, none), sortByTrend(listOf(none, d, c), 7, emptyMap()))
+        assertEquals(listOf(d, c, none), sortByTrend(listOf(none, c, d), 30, emptyMap()))
+    }
+
+    @Test fun genreGroupsAreSeparate() {
+        fun offered(nsfw: Boolean) = GenreKind.values().flatMap { genresFor(it, nsfw) }.map { it.name }
+        val sfw = offered(false)
+        val nsfw = offered(true)
+        assertTrue(GENRES.filter { it.kind == GenreKind.NSFW }.none { it.name in sfw })
+        assertTrue(GENRES.filter { it.kind == GenreKind.MATURE }.none { it.name in nsfw })
+        assertTrue("Hentai" in nsfw && "Ecchi" in sfw && "Romance" in sfw && "Romance" in nsfw)
+        // Every filter list the app would really show
+        for (m in ContentMode.values()) {
+            val shown = buildFilters(Cfg(m)).filterIsInstance<GenreFilter>().flatMap { g -> g.state.map { it.genre.name } }
+            assertEquals(offered(m == ContentMode.NSFW).toSet(), shown.toSet())
+            assertEquals(m == ContentMode.NSFW, buildFilters(Cfg(m)).any { it is NsfwShowFilter })
+        }
+    }
+
+    @Test fun nsfwShowSplitsDoujinshiFromManga() {
+        val q = Query(contentRatings = ContentMode.NSFW.ratings)
+        fun rec(type: String, vararg tags: Int) = Rec(mbId = 1, type = type, contentRating = "pornographic", genresKnown = true, tagIds = tags.toSet())
+        val only = q.show(NsfwShow.DOUJINSHI_ONLY)
+        val without = q.show(NsfwShow.NO_DOUJINSHI)
+        assertTrue(only.matches(rec("manga", 24)) && !only.matches(rec("manhwa", 10)))
+        assertTrue(without.matches(rec("manhwa", 10)) && !without.matches(rec("manga", 24)) && !without.matches(rec("other", 10)))
+        assertEquals("SFW is untouched", Query(), Query().show(NsfwShow.DOUJINSHI_ONLY))
+        // The setting is the default, and the filter overrides it
+        val set = object : Settings by Cfg(ContentMode.NSFW) { override val nsfwShow = NsfwShow.DOUJINSHI_ONLY }
+        assertEquals(listOf(DOUJINSHI), defaultQuery(set, ListMode.FOR_YOU).includeGenres)
+        val f = buildFilters(set)
+        assertEquals(defaultQuery(set, ListMode.FOR_YOU), f.toQuery("", set, ListMode.FOR_YOU))
+        f.filterIsInstance<NsfwShowFilter>().first().state = NsfwShow.NO_DOUJINSHI.ordinal
+        assertEquals(listOf(DOUJINSHI), f.toQuery("", set, ListMode.FOR_YOU).excludeGenres)
+    }
+
     // ------------------------------------------------------------------ live
+
+    /** The counts behind "Popular this week / month" for AniList's picks. */
+    @Test fun liveReadersGained() {
+        assumeTrue(System.getenv("LIVE_API") == "1")
+        val cfg = Cfg(ContentMode.SFW)
+        val al = AniList(Http({ client }, 1500, "AniList"), cfg)
+        val ids = listOf(30013, 105398, 132029, 30002)
+        val week = al.readersGained(ids, 7)
+        val month = al.readersGained(ids, 30)
+        println("GAINED week=$week month=$month")
+        assertTrue(week.size >= 3 && month.size >= 3)
+        assertTrue(ids.sumOf { month[it] ?: 0 } > ids.sumOf { week[it] ?: 0 })
+    }
 
     private val client = OkHttpClient()
 
@@ -123,7 +179,12 @@ class FilterTest {
             val seed = if (mode == ContentMode.SFW) "Frieren" else "Nana to Kaoru"
             run("similar to $seed", base.copy(mode = ListMode.SIMILAR, text = seed))
             run("similar +Fantasy/Romance", base.copy(mode = ListMode.SIMILAR, text = seed, includeGenres = listOf(g(if (mode == ContentMode.SFW) "Fantasy" else "Romance"))))
-            if (mode == ContentMode.NSFW) GENRES.filter { it.nsfw }.forEach { run("genre ${it.name}", b.copy(mode = ListMode.SEARCH, includeGenres = listOf(it)), 5) }
+            if (mode == ContentMode.NSFW) {
+                genresFor(GenreKind.NSFW, true).forEach { run("genre ${it.name}", b.copy(mode = ListMode.SEARCH, includeGenres = listOf(it)), 5) }
+                for (what in NsfwShow.values().drop(1)) for (sort in listOf("popularity_asc", "trending_7d", "trending_30d")) {
+                    run("${what.label} by $sort", b.copy(mode = ListMode.SEARCH, sort = sort).show(what), 5)
+                }
+            }
         }
         println("FAILURES: ${failures.size}")
         failures.forEach { println("  $it") }

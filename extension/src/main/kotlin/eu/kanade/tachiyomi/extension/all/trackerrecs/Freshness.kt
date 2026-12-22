@@ -5,11 +5,11 @@ internal object Freshness {
 
     /**
      * @param ageMs   how long ago the list was fetched; null = just now
-     * @param missing a tracker that didn't respond
+     * @param missing a tracker that failed, and why
      * @param newCount picks that weren't there last time; null = nothing to compare with
      */
     fun message(ageMs: Long?, missing: String?, newCount: Int?): String = when {
-        missing != null -> "$missing didn't respond, so its picks are missing. Open the list again to retry"
+        missing != null -> "No picks from $missing. Open the list again to retry"
         ageMs != null -> "Saved picks from ${ago(ageMs)}. For new ones: Filter → Refresh now"
         newCount == null -> "Picks updated just now"
         newCount == 0 -> "Picks updated just now: nothing new since last time"

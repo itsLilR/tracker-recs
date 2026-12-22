@@ -5,8 +5,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -33,12 +37,25 @@ internal suspend fun <T> io(block: () -> T): T = suspendCoroutine { cont ->
     }
 }
 
-open class ApiException(message: String) : IOException(message)
+/** [reason] = the same in a few words, for the freshness message. */
+open class ApiException(message: String, val reason: String? = null) : IOException(message)
+
+/** Why a tracker's part failed, in a few words. */
+internal fun reasonOf(e: Throwable): String = when (e) {
+    is ApiException -> e.reason ?: "error"
+    is InterruptedIOException -> "timed out"
+    is UnknownHostException, is ConnectException -> "couldn't connect"
+    is IOException -> "connection dropped"
+    is JSONException -> "unexpected reply"
+    else -> e.javaClass.simpleName
+}
 
 /** The token or username is wrong. Always shown, never papered over with the other tracker's results. */
 class AccountException(message: String) : ApiException(message)
 
-/** Spaces requests to one host so we stay under its rate limit, and retries on HTTP 429. */
+private const val RETRY_MS = 1500L
+
+/** Spaces requests to one host so we stay under its rate limit, and retries when it's busy, slow or down. */
 internal class Http(
     private val client: () -> OkHttpClient,
     private val minIntervalMs: Long,
@@ -91,21 +108,33 @@ internal class Http(
         var attempt = 0
         while (true) {
             throttle()
-            client().newCall(req).execute().use { res ->
-                val text = res.body.string()
-                when {
-                    res.code == 429 && attempt < 2 -> {
-                        val wait = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1, 30) ?: 10
-                        Thread.sleep(wait * 1000)
-                        attempt++
-                    }
-                    usesToken && (res.code == 401 || res.code == 403) ->
-                        throw AccountException("$name rejected your token (HTTP ${res.code}). Make a new one and paste it in the extension settings.")
-                    !res.isSuccessful -> throw ApiException("$name error HTTP ${res.code}: ${errorMessage(text)}")
-                    else -> return text
+            val (res, text) = try {
+                client().newCall(req).execute().use { it to it.body.string() }
+            } catch (e: IOException) {
+                // No connection at all: say so now instead of making the user wait twice
+                if (e is UnknownHostException || e is ConnectException || attempt++ >= 1) throw e
+                Thread.sleep(RETRY_MS)
+                continue
+            }
+            when {
+                res.code == 429 && attempt < 3 -> {
+                    val wait = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1, 30) ?: 10
+                    Thread.sleep(wait * 1000)
+                    attempt++
                 }
+                res.code >= 500 && attempt < 2 -> Thread.sleep(RETRY_MS * ++attempt)
+                usesToken && (res.code == 401 || res.code == 403) ->
+                    throw AccountException("$name rejected your token (HTTP ${res.code}). Make a new one and paste it in the extension settings.")
+                !res.isSuccessful -> throw ApiException("$name error HTTP ${res.code}: ${errorMessage(text)}", reason(res.code))
+                else -> return text
             }
         }
+    }
+
+    private fun reason(code: Int) = when {
+        code == 429 -> "too many requests"
+        code >= 500 -> "server error $code"
+        else -> "error $code"
     }
 
     private fun throttle() {

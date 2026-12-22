@@ -16,16 +16,21 @@ enum class ListMode(val label: String) {
 
 /**
  * Values are MangaBaka's sort_by; [sortRecs] does the same for the lists built on the device.
- * Trending isn't here because it has its own lists.
+ * The [TRENDS] need [sortByTrend] on the device.
  */
 val SORTS = listOf(
     "Best match" to "relevance_desc",
     "Highest rated" to "score_desc",
     "Most popular" to "popularity_asc",
+    "Popular this week" to "trending_7d",
+    "Popular this month" to "trending_30d",
     "Newest" to "published_start_date_desc",
     "Oldest" to "published_start_date_asc",
     "Recently updated" to "latest",
 )
+
+/** Sort value to the number of days it looks back. */
+val TRENDS = mapOf("trending_7d" to 7, "trending_30d" to 30)
 
 /** Same orders as [SORTS], for lists we rank ourselves. "Best match" keeps the recommendation order. */
 fun sortRecs(recs: List<Rec>, sort: String): List<Rec> = when (sort) {
@@ -46,6 +51,24 @@ private fun byPopularity(recs: List<Rec>): List<Rec> {
     fun place(group: List<Rec>) = group.forEachIndexed { i, r -> place[r] = i.toDouble() / group.size }
     place(recs.filter { it.alPopularity != null }.sortedByDescending { it.alPopularity })
     place(recs.filter { it.alPopularity == null && it.popularityRank != null }.sortedBy { it.popularityRank })
+    return recs.sortedBy { place[it] ?: 1.0 }
+}
+
+/**
+ * Most new readers first. [gained] = AniList id to readers gained in the period; titles without it go by how
+ * far they climbed on MangaBaka. Titles neither tracker has history for keep their order, at the end.
+ */
+fun sortByTrend(recs: List<Rec>, days: Int, gained: Map<Int, Int>): List<Rec> {
+    // Moving from rank 100 to 50 takes far more readers than from 10100 to 10050
+    fun climb(r: Rec): Double? {
+        val before = (if (days <= 7) r.rankWeekAgo else r.rankMonthAgo)?.takeIf { it > 0 } ?: return null
+        return 1.0 / (r.popularityRank?.takeIf { it > 0 } ?: return null) - 1.0 / before
+    }
+    val place = HashMap<Rec, Double>()
+    fun place(group: List<Rec>) = group.forEachIndexed { i, r -> place[r] = i.toDouble() / group.size }
+    val (onAl, rest) = recs.partition { it.alId in gained }
+    place(onAl.sortedByDescending { gained[it.alId] })
+    place(rest.mapNotNull { r -> climb(r)?.let { r to it } }.sortedByDescending { it.second }.map { it.first })
     return recs.sortedBy { place[it] ?: 1.0 }
 }
 
@@ -89,6 +112,16 @@ data class Query(
         return true
     }
 
+    /** Narrows an NSFW query to doujinshi, or to everything but. Does nothing in SFW mode. */
+    fun show(what: NsfwShow): Query = when {
+        !nsfw || what == NsfwShow.ALL -> this
+        what == NsfwShow.DOUJINSHI_ONLY -> copy(includeGenres = includeGenres + DOUJINSHI)
+        else -> copy(
+            excludeGenres = excludeGenres + DOUJINSHI,
+            types = (types.ifEmpty { DEFAULT_TYPES } - "other").ifEmpty { DEFAULT_TYPES - "other" },
+        )
+    }
+
     private fun Rec.has(g: Genre) = tagIds?.any { it == g.mbTagId || it in g.subTags } == true || g.name in genres || g.aniList.any { it in genres }
 
     companion object {
@@ -107,5 +140,7 @@ interface Settings {
     val allowedRatings: List<String>
     val titleLanguage: String // "en" | "romaji" | "native"
     val hideListed: Boolean
+    /** What NSFW mode shows unless the filter says otherwise. */
+    val nsfwShow: NsfwShow get() = NsfwShow.ALL
     val seedCount: Int
 }

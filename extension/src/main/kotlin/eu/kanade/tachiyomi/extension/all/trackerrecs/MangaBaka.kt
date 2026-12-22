@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /** MangaBaka API (https://mangabaka.org/api). Public endpoints need no auth; /my needs a personal access token. */
 internal class MangaBaka(private val http: Http, private val settings: Settings) {
@@ -12,7 +13,27 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
 
     // ------------------------------------------------------------------ public lists
 
-    fun search(q: Query, page: Int, sort: String, limit: Int = 30): Page {
+    /** Page the app asks for to the page to ask MangaBaka for, once strict filters have skipped some. */
+    private val nextPage = ConcurrentHashMap<Triple<Query, String, Int>, Int>()
+
+    /**
+     * Skips on when nothing on a page passes the filters: the app treats an empty page as the end.
+     * [keep] is an extra check, such as not already shown.
+     */
+    fun search(q: Query, page: Int, sort: String, limit: Int = 30, keep: (Rec) -> Boolean = { true }): Page {
+        var at = nextPage[Triple(q, sort, page)] ?: page
+        repeat(MAX_SKIP) {
+            val p = searchPage(q, at++, sort, limit)
+            val recs = p.recs.filter(keep)
+            if (recs.isNotEmpty() || !p.hasNext) {
+                nextPage[Triple(q, sort, page + 1)] = at
+                return Page(recs, p.hasNext)
+            }
+        }
+        return Page(emptyList(), false)
+    }
+
+    private fun searchPage(q: Query, page: Int, sort: String, limit: Int): Page {
         // MangaBaka counts loosely related sub-tags as a match (One Piece is under Romance), so ask for
         // the tags and keep only titles that really have the genre.
         val strict = q.includeGenres.isNotEmpty()
@@ -21,8 +42,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
             (q.text.takeIf { it.isNotBlank() }?.let { listOf("q" to it) } ?: emptyList()))
         val o = JSONObject(http.get(url, cacheMs = TEN_MIN))
         val all = o.arr("data").objects().map { parse(it) }
-        // An empty page would make the app stop scrolling, so never filter down to nothing
-        val recs = if (strict) all.filter(q::matches).ifEmpty { all } else all
+        val recs = if (strict) all.filter(q::matches) else all
         val hasNext = o.obj("pagination")?.str("next") != null
         return Page(recs, hasNext)
     }
@@ -167,7 +187,10 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         artists = o.arr("artists").strings()
         description = o.str("description")
         chapters = o.int("total_chapters")
-        popularityRank = o.obj("popularity")?.obj("global")?.int("current")
+        val rank = o.obj("popularity")?.obj("global")
+        popularityRank = rank?.int("current")
+        rankWeekAgo = rank?.obj("history")?.int("1w")
+        rankMonthAgo = rank?.obj("history")?.int("1mo")
         updatedAt = o.str("last_updated_at")
         muId = o.obj("source")?.obj("manga_updates")?.str("id")
         startDate = o.obj("published")?.str("start_date")
@@ -225,6 +248,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
     private fun auth(token: String) = mapOf("x-api-key" to token)
 
     companion object {
+        private const val MAX_SKIP = 5
         const val TEN_MIN = 10 * 60 * 1000L
         const val HOUR = 60 * 60 * 1000L
         private val GENRE_NAMES = GENRES.map { it.name }.toSet()

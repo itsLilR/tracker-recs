@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.all.trackerrecs
 
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
 
@@ -18,7 +19,7 @@ internal class Recommender(
     private val al: AniList,
     private val settings: Settings,
 ) {
-    /** [missing] = a tracker that failed, so its picks aren't in [recs]. */
+    /** [missing] = a tracker that failed and why, e.g. "AniList (timed out)". Its picks aren't in [recs]. */
     class Result(val recs: List<Rec>, val missing: String? = null)
 
     private val results = ConcurrentHashMap<Query, Pair<Long, Result>>()
@@ -30,7 +31,7 @@ internal class Recommender(
 
     fun clearCache() {
         results.clear()
-        mbLibrary = null
+        mbLibrary = mbLibrary?.let { 0L to it.second } // out of date, but better than nothing if MangaBaka fails
         alList = null
     }
 
@@ -41,8 +42,8 @@ internal class Recommender(
             // An incomplete list is fine for scrolling on, but opening the list again retries
             ListMode.FOR_YOU -> cached(q, retryIncomplete = page == 1) { forYou(q) }
             ListMode.SIMILAR -> cached(q) { similar(q) }
-            ListMode.RISING -> cached(q) { Result(sortRecs(mb.discover("rising", q).filter(q::matches), q.sort)) }
-            ListMode.HIDDEN_GEMS -> cached(q) { Result(sortRecs(mb.discover("hidden-gems", q).filter(q::matches), q.sort)) }
+            ListMode.RISING -> cached(q) { Result(order(mb.discover("rising", q).filter(q::matches), q.sort)) }
+            ListMode.HIDDEN_GEMS -> cached(q) { Result(order(mb.discover("hidden-gems", q).filter(q::matches), q.sort)) }
             else -> {
                 val p = mb.search(q, page, sortFor(q))
                 return p.recs to p.hasNext
@@ -59,18 +60,17 @@ internal class Recommender(
     }
 
     private fun more(q: Query, picks: List<Rec>, searchPage: Int, onThisPage: List<Rec>): Pair<List<Rec>, Boolean> {
+        val shown = picks.mapTo(HashSet()) { it.url }
+        val shownAl = picks.mapNotNullTo(HashSet()) { it.alId }
+        val listed = Pool().apply { if (q.hideListed) runCatching { excludeLibrary() } }
         val p = try {
-            mb.search(q, searchPage, sortFor(q))
+            mb.search(q, searchPage, sortFor(q)) { it.url !in shown && it.alId !in shownAl && !listed.excludes(it) }
         } catch (e: Exception) {
             if (onThisPage.isEmpty()) throw e
             return onThisPage to false
         }
-        val shown = picks.mapTo(HashSet()) { it.url }
-        val shownAl = picks.mapNotNullTo(HashSet()) { it.alId }
-        val listed = Pool().apply { if (q.hideListed) runCatching { excludeLibrary() } }
-        val extra = p.recs.filter { it.url !in shown && it.alId !in shownAl && !listed.excludes(it) }
-        extra.forEach { why.putIfAbsent(it.url, "Matches your filters (not a personal pick)") }
-        return (onThisPage + extra) to p.hasNext
+        p.recs.forEach { why.putIfAbsent(it.url, "Matches your filters (not a personal pick)") }
+        return (onThisPage + p.recs) to p.hasNext
     }
 
     private fun sortFor(q: Query) = when (q.mode) {
@@ -123,7 +123,16 @@ internal class Recommender(
             }.onFailure { if (it is AccountException) throw it else errors["AniList"] = it }
         }
         if (pool.isEmpty() && errors.isNotEmpty()) throw errors.values.first()
-        return Result(pool.ranked(q, bothActive = useMb && useAl), errors.keys.firstOrNull())
+        return Result(pool.ranked(q, bothActive = useMb && useAl), errors.entries.firstOrNull()?.let { "${it.key} (${reasonOf(it.value)})" })
+    }
+
+    /** [sortRecs], plus the trend sorts, which need AniList's reader counts. */
+    private fun order(recs: List<Rec>, sort: String): List<Rec> {
+        val days = TRENDS[sort] ?: return sortRecs(recs, sort)
+        // Only the best picks when there are many, to stay well inside AniList's limit
+        val ids = recs.mapNotNull { it.alId }.take(TREND_MAX)
+        val gained = if (ids.isEmpty()) emptyMap() else runCatching { al.readersGained(ids, days) }.getOrDefault(emptyMap())
+        return sortByTrend(recs, days, gained)
     }
 
     // ------------------------------------------------------------------ Similar to one title
@@ -178,7 +187,13 @@ internal class Recommender(
 
     private fun mangaBakaLibrary(): List<MangaBaka.LibEntry> {
         mbLibrary?.let { (t, l) -> if (System.currentTimeMillis() - t < CACHE_MS) return l }
-        return mb.library(settings.mangaBakaToken).also { mbLibrary = System.currentTimeMillis() to it }
+        return try {
+            mb.library(settings.mangaBakaToken).also { mbLibrary = System.currentTimeMillis() to it }
+        } catch (e: AccountException) {
+            throw e
+        } catch (e: IOException) {
+            mbLibrary?.second ?: throw e
+        }
     }
 
     /** Candidates merged by AniList id / MangaBaka id, so one title from both trackers is one entry. */
@@ -233,7 +248,7 @@ internal class Recommender(
                 val community = (r.rating ?: r.alRating ?: 60.0) / 100.0
                 r.score = base * (0.55 + 0.45 * community)
             }
-            return sortRecs(unique.sortedByDescending { it.score }, q.sort).onEach { why[it.url] = describe(it) }
+            return order(unique.sortedByDescending { it.score }, q.sort).onEach { why[it.url] = describe(it) }
         }
     }
 
@@ -245,6 +260,7 @@ internal class Recommender(
 
     companion object {
         private const val CACHE_MS = 30 * 60 * 1000L
+        private const val TREND_MAX = 400
         private val SEED_STATUSES = setOf("CURRENT", "COMPLETED", "REPEATING")
     }
 }
