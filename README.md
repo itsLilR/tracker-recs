@@ -13,6 +13,7 @@ normal source (global search or Migrate).
 * Says how fresh the *For you* picks are when it opens; Filter → *Refresh now* fetches new ones
 * Sort any list, *For you* included, by popular this week or this month
 * NSFW mode has its own genres, and can show everything, only doujinshi, or only manga / manhwa
+* Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
 * Filters: list, sort, type, status, genres (include/exclude), release years, minimum rating,
   content rating, hide titles already on your lists
 

@@ -110,7 +110,34 @@ class FilterTest {
         assertEquals(listOf(DOUJINSHI), f.toQuery("", set, ListMode.FOR_YOU).excludeGenres)
     }
 
+    @Test fun longTitlesAreSplitIntoNames() {
+        val long = "(C99) [Circle (Artist)] Romaji no Namae | English Name (Parody) [English] [Digital]"
+        assertEquals(listOf(long, "Romaji no Namae", "English Name"), LongTitle.searches(long))
+        assertEquals(listOf("Solo Leveling"), LongTitle.searches(" Solo Leveling "))
+        assertEquals(listOf("[Oshi no Ko]"), LongTitle.searches("[Oshi no Ko]"))
+        assertEquals(listOf(""), LongTitle.searches(""))
+        assertEquals(setOf("circle", "artist"), LongTitle.people(long))
+        assertEquals(emptySet<String>(), LongTitle.people("Solo Leveling"))
+        assertEquals("A Romaji Name - An English Name".let { listOf(it, "A Romaji Name", "An English Name") }, LongTitle.searches("A Romaji Name - An English Name"))
+    }
+
     // ------------------------------------------------------------------ live
+
+    @Test fun liveLongTitleSearch() {
+        assumeTrue(System.getenv("LIVE_API") == "1")
+        val cfg = Cfg(ContentMode.NSFW)
+        val mb = MangaBaka(Http({ client }, 2100, "MangaBaka"), cfg)
+        val rec = Recommender(mb, AniList(Http({ client }, 1500, "AniList"), cfg), cfg)
+        val base = Query(mode = ListMode.SEARCH, contentRatings = cfg.allowedRatings)
+        for (t in listOf("[Itto] Ookami Shounen | The Boy Who Cried Wolf (Original) [English] [Digital]", "(C99) [Circle (Artist)] Futanari no Elf [English]")) {
+            val r = rec.page(base.copy(text = t), 1).first
+            println("LONG $t -> ${r.map { it.title }}")
+            assertTrue(t, r.isNotEmpty())
+            val similar = mb.findByTitle(t)
+            println("SIMILAR TO ${similar?.title} by ${similar?.authors}")
+            assertTrue(t, similar?.title in listOf("The Boy Who Cried Wolf", "Futanari no Elf"))
+        }
+    }
 
     /** The counts behind "Popular this week / month" for AniList's picks. */
     @Test fun liveReadersGained() {

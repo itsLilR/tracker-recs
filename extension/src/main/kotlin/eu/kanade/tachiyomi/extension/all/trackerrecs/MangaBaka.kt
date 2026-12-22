@@ -20,7 +20,8 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
      * Skips on when nothing on a page passes the filters: the app treats an empty page as the end.
      * [keep] is an extra check, such as not already shown.
      */
-    fun search(q: Query, page: Int, sort: String, limit: Int = 30, keep: (Rec) -> Boolean = { true }): Page {
+    fun search(asked: Query, page: Int, sort: String, limit: Int = 30, keep: (Rec) -> Boolean = { true }): Page {
+        val q = asked.copy(text = searchText(asked, sort, limit))
         var at = nextPage[Triple(q, sort, page)] ?: page
         repeat(MAX_SKIP) {
             val p = searchPage(q, at++, sort, limit)
@@ -31,6 +32,13 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
             }
         }
         return Page(emptyList(), false)
+    }
+
+    /** The first version of a long title that finds anything; the text itself if none does. */
+    private fun searchText(q: Query, sort: String, limit: Int): String {
+        val texts = LongTitle.searches(q.text)
+        if (texts.size == 1) return q.text
+        return texts.firstOrNull { searchPage(q.copy(text = it), 1, sort, limit).recs.isNotEmpty() } ?: q.text
     }
 
     private fun searchPage(q: Query, page: Int, sort: String, limit: Int): Page {
@@ -108,8 +116,19 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
     }.getOrNull()
 
     fun findByTitle(text: String): Rec? {
-        val url = url("/v2/series/search", listOf("q" to text, "limit" to "1", "sort_by" to "relevance_desc"))
-        return JSONObject(http.get(url, cacheMs = HOUR)).arr("data").objects().firstOrNull()?.let { parse(it) }
+        val people = LongTitle.people(text)
+        var exact: Rec? = null
+        var closest: Rec? = null
+        for (t in LongTitle.searches(text)) {
+            val url = url("/v2/series/search", listOf("q" to t, "limit" to "5", "sort_by" to "relevance_desc"))
+            val found = JSONObject(http.get(url, cacheMs = HOUR)).arr("data").objects().map { parse(it) }
+            val key = LongTitle.key(t)
+            found.firstOrNull { r -> (r.altTitles + r.title).any { LongTitle.key(it) == key } && (people.isEmpty() || (r.authors + r.artists).any { LongTitle.key(it) in people }) }
+                ?.let { return it }
+            exact = exact ?: found.firstOrNull { r -> (r.altTitles + r.title).any { LongTitle.key(it) == key } }
+            closest = closest ?: found.firstOrNull()
+        }
+        return exact ?: closest
     }
 
     // ------------------------------------------------------------------ personal (token)
