@@ -13,7 +13,7 @@ import org.junit.Test
 
 /** MangaBaka's personal For you needs a token, so it's tested offline against canned responses in its documented shape. */
 class ForYouTest {
-    private val requests = ArrayList<Request>()
+    private val requests = java.util.Collections.synchronizedList(ArrayList<Request>())
     private var forYouStatus = 200
     private var failures = 0 // how many For you requests fail with [forYouStatus]; 0 = all
 
@@ -75,6 +75,18 @@ class ForYouTest {
         mbHttp.clear()
         r.page(Query(), 1)
         assertEquals("refresh must ask for everything again", sent * 2, requests.size)
+    }
+
+    @Test fun openingTwiceAtOnceFetchesOnce() {
+        recommender().page(Query(), 1)
+        val once = requests.size
+        requests.clear()
+        val r = recommender()
+        val sent = java.util.Collections.synchronizedList(ArrayList<Int>())
+        (1..4).map { Thread { r.page(Query(), 1); sent += 1 }.also(Thread::start) }.forEach { it.join() }
+        assertEquals(4, sent.size)
+        val picks = requests.count { it.url.encodedPath.endsWith("/my/series/recommendations") }
+        assertEquals("$once requests for one", 1, picks)
     }
 
     @Test fun missingTrackerIsReportedAndRetried() {

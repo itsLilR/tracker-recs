@@ -100,9 +100,15 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
     /** Urls of picks that weren't in the previous fetch; marked in their description. */
     @Volatile private var newPicks: Set<String> = emptySet()
 
+    /** The fetch last reported on, so that two requests sharing one don't both compare it with the one before. */
+    private var toldAbout = 0L
+
+    @Synchronized
     private fun tellFreshness(q: Query, start: Long) {
         val (fetchedAt, result) = recommender.saved(q) ?: return
         val age = (start - fetchedAt).takeIf { it > 0 }
+        if (age == null && fetchedAt == toldAbout) return
+        toldAbout = fetchedAt
         var newCount: Int? = null
         // Only complete, unfiltered lists are comparable with each other
         if (age == null && result.missing == null && q == defaultQuery(settings, ListMode.FOR_YOU)) {

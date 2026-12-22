@@ -88,11 +88,17 @@ internal class Recommender(
     /** When the saved list for [q] was fetched, and the list itself. */
     fun saved(q: Query): Pair<Long, Result>? = results[q]
 
-    private inline fun cached(q: Query, retryIncomplete: Boolean = false, compute: () -> Result): Result {
-        results[q]?.let { (t, r) ->
-            if (System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null)) return r
+    private val locks = ConcurrentHashMap<Query, Any>()
+
+    /** One fetch at a time per list: SY asks for the same one from its source page and again when it's opened. */
+    private fun cached(q: Query, retryIncomplete: Boolean = false, compute: () -> Result): Result {
+        val asked = System.currentTimeMillis()
+        return synchronized(locks.getOrPut(q) { Any() }) {
+            val saved = results[q]?.takeIf { (t, r) ->
+                System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null && t < asked)
+            }
+            saved?.second ?: compute().also { results[q] = System.currentTimeMillis() to it }
         }
-        return compute().also { results[q] = System.currentTimeMillis() to it }
     }
 
     // ------------------------------------------------------------------ For you
