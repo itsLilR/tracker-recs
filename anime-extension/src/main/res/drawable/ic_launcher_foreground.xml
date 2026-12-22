@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two overlapping stars: recommendations from two trackers -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#7FB2FF"
+        android:pathData="M44,30 L49.9,42.1 63.2,44 53.6,53.4 55.9,66.6 44,60.3 32.1,66.6 34.4,53.4 24.8,44 38.1,42.1Z" />
+    <path
+        android:fillColor="#FFC857"
+        android:pathData="M64,42 L69.9,54.1 83.2,56 73.6,65.4 75.9,78.6 64,72.3 52.1,78.6 54.4,65.4 44.8,56 58.1,54.1Z" />
+</vector>

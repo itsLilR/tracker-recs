@@ -41,3 +41,22 @@ Store link for the apps: `https://raw.githubusercontent.com/lilrajoo/tracker-rec
 otherwise the debug key is used. Keep the same key, or updates won't install over the old version.
 
 Live API test: `LIVE_API=1 ./gradlew :extension:testDebugUnitTest` (optional `ANILIST_USER`, `MANGABAKA_TOKEN` env vars).
+
+## Anime edition (Kanshō / Aniyomi-style apps)
+`anime-extension/` is a separate extension, **Anime Tracker Recs** (`eu.kanade.tachiyomi.animeextension.all.animetrackerrecs`),
+for anime apps on extensions-lib 16 (Kanshō, Aniyomi and forks). MangaBaka is manga only, so it uses **AniList** (type ANIME,
+public GraphQL, no login). Same idea as the manga one: it shows recommendations, you find the title in a real source
+(Migrate or global search).
+
+* *Popular* = **For you**: AniList community recommendations seeded from what you're watching, have completed or are rewatching
+  (recent entries weigh more), ranked by votes and community rating, never by your own scores; titles on your list are hidden.
+  No username set → AniList trending instead of an error. *Latest* = trending now. Search = AniList title search.
+* Filter lists: For you, Similar to a title (type it in the search box), Trending, Popular this season, Top rated, Upcoming; plus
+  sort, format (TV / movie / OVA / ONA / special), status, genres include/exclude, release years, minimum rating, hide titles on my list.
+* Settings: AniList username (public profile), title language, Content (SFW or 18+), hide listed, how many titles to base picks on.
+* Placeholder episodes numbered 1..aired so far (movies get one), so a library entry can be migrated with progress matched by episode
+  number. Playback fails with "Recommendations only. Use Migrate or global search to watch this."
+* Build: `./gradlew :anime-extension:assembleRelease` → `anime-extension/build/outputs/apk/release/`. Same signing as the manga
+  extension. `anime-stub/` mirrors the app's anime source API (see `anime-stub/README.md`). Bump `extVersion` in
+  `anime-extension/build.gradle.kts` for each release.
+* Live test: `LIVE_API=1 ./gradlew :anime-extension:testDebugUnitTest` (optional `ANILIST_USER` for For you).

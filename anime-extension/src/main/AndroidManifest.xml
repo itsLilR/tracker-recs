@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="tachiyomi.animeextension" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Aniyomi: ${extName}">
+
+        <meta-data android:name="tachiyomi.animeextension.class" android:value="${extClass}" />
+        <!-- 1 = may show 18+ entries (only when the 18+ content setting is chosen) -->
+        <meta-data android:name="tachiyomi.animeextension.nsfw" android:value="${extNsfw}" />
+    </application>
+</manifest>
