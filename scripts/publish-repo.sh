@@ -10,7 +10,7 @@ VER=$(sed -n 's/^val extVersion = \([0-9]*\)/\1/p' extension/build.gradle.kts)
 PKG=eu.kanade.tachiyomi.extension.all.trackerrecs
 APK=tachiyomi-all.trackerrecs-v$LIB.$VER-release.apk
 SOURCE_ID=4821951814921523377
-B=https://raw.githubusercontent.com/lilrajoo/tracker-recs/repo
+B=https://raw.githubusercontent.com/itsLilR/tracker-recs/repo
 [ -f signing.properties ] || { echo "signing.properties missing: refusing to publish a debug-signed APK"; exit 1; }
 ./gradlew -q :extension:assembleRelease
 prop() { sed -n "s/^$1=//p" signing.properties | tr -d '\r'; }
@@ -26,10 +26,10 @@ cat > index.min.json <<J
 [{"name":"Tachiyomi: Tracker Recs","pkg":"$PKG","apk":"$APK","lang":"all","code":$VER,"version":"$LIB.$VER","nsfw":1,"sources":[{"name":"Tracker Recs","lang":"all","id":$SOURCE_ID,"baseUrl":"https://mangabaka.org"}]}]
 J
 cat > repo.json <<J
-{"index_v2":"$B/store.json","meta":{"name":"Tracker Recs","shortName":"trackerrecs","website":"https://github.com/lilrajoo/tracker-recs","signingKeyFingerprint":"$FP"}}
+{"index_v2":"$B/store.json","meta":{"name":"Tracker Recs","shortName":"trackerrecs","website":"https://github.com/itsLilR/tracker-recs","signingKeyFingerprint":"$FP"}}
 J
 cat > store.json <<J
-{"name":"Tracker Recs","badgeLabel":"trackerrecs","signingKey":"$FP","contact":{"website":"https://github.com/lilrajoo/tracker-recs","discord":null},"iconUrl":"$B/icon/$PKG.png","extensionListUrl":null,"extensionList":{"extensions":[{"name":"Tracker Recs","packageName":"$PKG","resources":{"apkUrl":"$B/apk/$APK","iconUrl":"$B/icon/$PKG.png"},"extensionLib":"$LIB","versionCode":$VER,"versionName":"$LIB.$VER","contentWarning":"MIXED","sources":[{"id":$SOURCE_ID,"name":"Tracker Recs","language":"all","homeUrl":"https://mangabaka.org"}]}]}}
+{"name":"Tracker Recs","badgeLabel":"trackerrecs","signingKey":"$FP","contact":{"website":"https://github.com/itsLilR/tracker-recs","discord":null},"iconUrl":"$B/icon/$PKG.png","extensionListUrl":null,"extensionList":{"extensions":[{"name":"Tracker Recs","packageName":"$PKG","resources":{"apkUrl":"$B/apk/$APK","iconUrl":"$B/icon/$PKG.png"},"extensionLib":"$LIB","versionCode":$VER,"versionName":"$LIB.$VER","contentWarning":"MIXED","sources":[{"id":$SOURCE_ID,"name":"Tracker Recs","language":"all","homeUrl":"https://mangabaka.org"}]}]}}
 J
 git add -A
 git commit -qm "Tracker Recs $LIB.$VER"
