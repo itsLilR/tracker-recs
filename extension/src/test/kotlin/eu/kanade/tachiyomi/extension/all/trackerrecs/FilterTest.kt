@@ -135,13 +135,11 @@ class FilterTest {
         f.the<StatusFilter>().state.filter { it.value in setOf("cancelled", "hiatus") }.forEach { it.state = Filter.TriState.STATE_EXCLUDE }
         val q = f.toQuery("", Cfg(ContentMode.SFW), ListMode.FOR_YOU)
         fun rec(status: String?) = Rec(mbId = 1, contentRating = "safe", status = status)
-        assertTrue(listOf("releasing", "completed", "upcoming", STATUS_UNKNOWN, null).all { q.matches(rec(it)) })
+        assertTrue(listOf("releasing", "completed", "upcoming", "unknown", null).all { q.matches(rec(it)) })
         assertTrue(listOf("cancelled", "hiatus").none { q.matches(rec(it)) })
         val mb = MangaBaka(Http({ client }, 0, "MangaBaka"), Cfg(ContentMode.SFW))
-        fun sent(q: Query) = mb.filterParams(q).filter { it.first == "status" }.map { it.second }
-        assertEquals(listOf("releasing", "completed", "upcoming", STATUS_UNKNOWN), sent(q))
-        assertEquals(listOf("completed"), sent(q.copy(statuses = setOf("completed"))))
-        assertEquals(emptyList<String>(), sent(Query()))
+        assertEquals(setOf("cancelled", "hiatus"), mb.filterParams(q).filter { it.first == "status_not" }.map { it.second }.toSet())
+        assertTrue(mb.filterParams(q).none { it.first == "status" })
     }
 
     @Test fun minimumChapters() {
@@ -154,6 +152,7 @@ class FilterTest {
         assertTrue(q(" 50 ").matches(rec(50)))
         assertFalse(q("50").matches(rec(49)))
         assertFalse("unknown count", q("50").matches(rec(null)))
+        assertTrue("chapters_lower" to "50" in MangaBaka(Http({ client }, 0, "MangaBaka"), Cfg(ContentMode.SFW)).filterParams(q("50")))
         for (any in listOf("", "0", "abc")) assertTrue(q(any).matches(rec(null)))
     }
 

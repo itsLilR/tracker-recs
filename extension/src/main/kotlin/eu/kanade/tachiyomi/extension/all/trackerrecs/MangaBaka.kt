@@ -45,8 +45,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         // MangaBaka counts loosely related sub-tags as a match (One Piece is under Romance), so ask for
         // the tags and keep only titles that really have the genre.
         // Adult titles with no tags yet can't be checked against the block list, so those need it as well.
-        // The chapter count is only checked here.
-        val strict = q.includeGenres.isNotEmpty() || q.nsfw || q.minChapters != null
+        val strict = q.includeGenres.isNotEmpty() || q.nsfw
         val url = url("/v2/series/search", filterParams(q) + listOf("page" to "$page", "limit" to "$limit", "sort_by" to sort) +
             (if (strict) listOf("schema" to "full") else emptyList()) +
             (q.text.takeIf { it.isNotBlank() }?.let { listOf("q" to it) } ?: emptyList()))
@@ -269,17 +268,14 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
     /** Filters MangaBaka can apply server-side. Anything else is applied by [Query.matches]. */
     fun filterParams(q: Query): List<Pair<String, String>> = buildList {
         q.types.forEach { add("type" to it) }
-        val statuses = when {
-            q.excludeStatuses.isEmpty() -> q.statuses
-            // Excluding some = asking for all the others
-            else -> q.statuses.ifEmpty { STATUSES.map { it.first }.toSet() + STATUS_UNKNOWN } - q.excludeStatuses
-        }
-        statuses.forEach { add("status" to it) }
+        q.statuses.forEach { add("status" to it) }
+        q.excludeStatuses.forEach { add("status_not" to it) }
         q.contentRatings.forEach { add("content_rating" to it) }
         q.includeGenres.forEach { add("tag" to "${it.mbTagId}") }
         (q.excludeGenres.flatMap { it.subTags + it.mbTagId } + q.blockedTags).distinct().forEach { add("tag_not" to "$it") }
         q.yearFrom?.let { add("published_start_date_lower" to "$it") }
         q.yearTo?.let { add("published_start_date_upper" to "$it-12-31") }
+        q.minChapters?.let { add("chapters_lower" to "$it") }
         q.minRating?.let { add("rating_lower" to "$it") }
     }
 
