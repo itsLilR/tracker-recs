@@ -122,7 +122,16 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         }
         if (!prefs.getBoolean(KEY_MESSAGES, true)) return
         val text = Freshness.message(age, result.missing, newCount)
-        Handler(Looper.getMainLooper()).post { runCatching { Toast.makeText(appContext(), text, Toast.LENGTH_LONG).show() } }
+        val main = Handler(Looper.getMainLooper())
+        main.post {
+            runCatching {
+                // A failed tracker needs time to read. The rest only gets a second; Android's shortest is two, so it's closed by hand
+                val short = result.missing == null
+                val toast = Toast.makeText(appContext(), text, if (short) Toast.LENGTH_SHORT else Toast.LENGTH_LONG)
+                toast.show()
+                if (short) main.postDelayed({ toast.cancel() }, MESSAGE_MS)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ details
@@ -379,6 +388,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"
         private const val KEY_MESSAGES = "freshness_messages"
+        private const val MESSAGE_MS = 1000L
         private const val KEY_LAST_PICKS = "last_picks_"
 
         private fun appContext(): Application =
