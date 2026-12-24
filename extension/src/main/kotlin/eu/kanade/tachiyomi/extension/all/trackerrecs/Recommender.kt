@@ -92,10 +92,11 @@ internal class Recommender(
 
     /** One fetch at a time per list: SY asks for the same one from its source page and again when it's opened. */
     private fun cached(q: Query, retryIncomplete: Boolean = false, compute: () -> Result): Result {
-        val asked = System.currentTimeMillis()
+        val before = results[q]?.second
         return synchronized(locks.getOrPut(q) { Any() }) {
+            // An incomplete list is retried if it was already there when asked, not if another request just fetched it
             val saved = results[q]?.takeIf { (t, r) ->
-                System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null && t < asked)
+                System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null && r === before)
             }
             saved?.second ?: compute().also { results[q] = System.currentTimeMillis() to it }
         }
