@@ -51,6 +51,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val nsfwShow get() = NsfwShow.of(prefs.getString(KEY_NSFW_SHOW, null))
         override val neverShow get() = neverShown(neverIds())
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
+        override val presets get() = savedPresets().filter { it.mode == contentMode() }
     }
 
     private fun contentMode(): ContentMode = ContentMode.of(prefs.getString(KEY_CONTENT, null))
@@ -76,9 +77,25 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             it.state = false
             refresh()
         }
+        // The app keeps using these same filter objects, so the filter sheet shows what was loaded
+        f.loadPicked(settings)
         // Reading typed genres may need MangaBaka's list of tags
         val q = io { f.toQuery(query, settings, ListMode.FOR_YOU) { mangaBaka.allTags } }
+        // After reading them, so filters with a mistake in them aren't saved
+        f.takeNewPreset(contentMode())?.let(::savePreset)
         return list(q, page)
+    }
+
+    private fun savedPresets(): List<Preset> = Presets.read(prefs.getString(KEY_PRESETS, null))
+
+    @Synchronized
+    private fun savePreset(new: Preset) {
+        prefs.edit().putString(KEY_PRESETS, Presets.write(Presets.add(savedPresets(), new))).apply()
+        toast("Saved \"${new.name}\". Tap Reset in the filter to see it under Load a preset")
+    }
+
+    private fun toast(text: String) {
+        Handler(Looper.getMainLooper()).post { runCatching { Toast.makeText(appContext(), text, Toast.LENGTH_LONG).show() } }
     }
 
     private fun refresh() {
@@ -121,8 +138,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             prefs.edit().putStringSet(key, now).apply()
         }
         if (!prefs.getBoolean(KEY_MESSAGES, true)) return
-        val text = Freshness.message(age, result.missing, newCount)
-        Handler(Looper.getMainLooper()).post { runCatching { Toast.makeText(appContext(), text, Toast.LENGTH_LONG).show() } }
+        toast(Freshness.message(age, result.missing, newCount))
     }
 
     // ------------------------------------------------------------------ details
@@ -325,6 +341,26 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             }
         }.also(screen::addPreference)
 
+        MultiSelectListPreference(ctx).apply {
+            key = KEY_PRESETS_DELETE
+            title = "Delete filter presets"
+            dialogTitle = "Tick the presets to delete"
+            fun show(presets: List<Preset>) {
+                entries = presets.map { if (it.mode == ContentMode.NSFW) "${it.name} (NSFW)" else it.name }.toTypedArray()
+                entryValues = presets.map(::presetId).toTypedArray()
+                summary = if (presets.isEmpty()) "None saved. Type a name in the filter to save one" else "${presets.size} saved"
+                setEnabled(presets.isNotEmpty())
+            }
+            setDefaultValue(emptySet<String>())
+            show(savedPresets())
+            setOnPreferenceChangeListener { _, v ->
+                val left = savedPresets().filter { presetId(it) !in (v as Set<*>) }
+                prefs.edit().putString(KEY_PRESETS, Presets.write(left)).apply()
+                show(left)
+                false // the ticks themselves aren't kept
+            }
+        }.also(screen::addPreference)
+
         ListPreference(ctx).apply {
             key = KEY_TITLE_LANG
             title = "Title language"
@@ -363,6 +399,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
     private fun neverSummary(ids: Collection<String>) =
         if (ids.isEmpty()) "Nothing hidden. Tick genres to keep them out of every list" else neverShown(ids).joinToString { it.name }
 
+    private fun presetId(p: Preset) = "${p.mode.key}:${p.name}"
+
     private fun tokenSummary(token: String) =
         if (token.isBlank()) "Not set" else "Set ✓"
 
@@ -375,6 +413,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_NSFW_SHOW = "nsfw_show"
         private const val KEY_NEVER = "never_show_genres"
         private const val KEY_NEVER_169 = "never_show"
+        private const val KEY_PRESETS = "filter_presets"
+        private const val KEY_PRESETS_DELETE = "filter_presets_delete"
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"

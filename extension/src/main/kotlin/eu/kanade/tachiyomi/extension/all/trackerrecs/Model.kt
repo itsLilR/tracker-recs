@@ -235,6 +235,9 @@ val STATUSES = listOf(
     "upcoming" to "Upcoming",
 )
 
+/** What MangaBaka has for titles it doesn't know the status of. Not offered, but never excluded either. */
+const val STATUS_UNKNOWN = "unknown"
+
 val SAFE_RATINGS = listOf("safe", "suggestive")
 
 /** The content setting: which content ratings ever show up. */

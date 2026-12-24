@@ -82,11 +82,13 @@ data class Query(
     val text: String = "",
     val types: Set<String> = DEFAULT_TYPES,
     val statuses: Set<String> = emptySet(),
+    val excludeStatuses: Set<String> = emptySet(),
     val includeGenres: List<Genre> = emptyList(),
     val excludeGenres: List<Genre> = emptyList(),
     val yearFrom: Int? = null,
     val yearTo: Int? = null,
     val minRating: Int? = null,
+    val minChapters: Int? = null,
     val contentRatings: List<String> = SAFE_RATINGS,
     val hideListed: Boolean = true,
     val useMangaBaka: Boolean = true,
@@ -102,10 +104,12 @@ data class Query(
     fun matches(r: Rec): Boolean {
         if (types.isNotEmpty() && types.size < TYPES.size && r.type != null && r.type !in types) return false
         if (statuses.isNotEmpty() && r.status !in statuses) return false
+        if (r.status in excludeStatuses) return false
         if (r.contentRating !in contentRatings) return false
         if (yearFrom != null && (r.year ?: return false) < yearFrom) return false
         if (yearTo != null && (r.year ?: return false) > yearTo) return false
         if (minRating != null && (r.rating ?: r.alRating ?: 0.0) < minRating) return false
+        if (minChapters != null && (r.chapters ?: return false) < minChapters) return false
         val tags = r.tagIds
         // Adult titles are only shown when their tags could be checked against the block list
         if (tags == null && nsfw) return false
@@ -152,4 +156,6 @@ interface Settings {
     /** Genres left out of every list and of the filter. */
     val neverShow: List<Genre> get() = emptyList()
     val seedCount: Int
+    /** Saved filters for the current content setting. */
+    val presets: List<Preset> get() = emptyList()
 }
