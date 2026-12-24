@@ -212,29 +212,10 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             "hiatus" -> SManga.ON_HIATUS
             else -> SManga.UNKNOWN
         }
-        it.description = describe(this, originalUrl)
+        it.description = Description.of(this, isNew = originalUrl in newPicks, why = recommender.why[originalUrl])
         // Library updates refresh the placeholder chapters (new releases show up)
         it.update_strategy = UpdateStrategy.ALWAYS_UPDATE
         it.initialized = true
-    }
-
-    private fun describe(r: Rec, url: String): String = buildString {
-        val rating = r.rating?.let { "★ ${it.toInt()}/100 community rating" }
-        val al = r.alRating?.takeIf { r.rating == null || it.toInt() != r.rating?.toInt() }?.let { "AniList ${it.toInt()}%" }
-        listOfNotNull(rating, al).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { appendLine(it) }
-        listOfNotNull(
-            r.type?.let { t -> TYPES.firstOrNull { it.first == t }?.second ?: t },
-            r.year?.toString(),
-            r.status?.replaceFirstChar { it.uppercase() },
-            r.chapters?.let { "$it ch" },
-        ).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { appendLine(it) }
-        if (url in newPicks) appendLine("New since your last refresh")
-        recommender.why[url]?.let { appendLine(it) }
-        if (r.altTitles.isNotEmpty()) appendLine("Also known as: " + r.altTitles.take(6).joinToString(" / "))
-        appendLine()
-        r.description?.trim()?.let { appendLine(it).appendLine() }
-        append("Chapters here are placeholders (numbers and dates from MangaUpdates where known) and can't be read. ")
-        append("Add the title to your library, then use Migrate to move it to a real source; read progress carries over by chapter number.")
     }
 
     // ------------------------------------------------------------------ settings
