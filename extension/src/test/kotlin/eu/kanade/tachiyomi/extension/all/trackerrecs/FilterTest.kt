@@ -128,6 +128,34 @@ class FilterTest {
         org.junit.Assert.assertThrows(ApiException::class.java) { q("Lolicon") }
     }
 
+    private inline fun <reified F> List<Filter<*>>.the() = filterIsInstance<F>().first()
+
+    @Test fun statusesCanBeExcluded() {
+        val f = buildFilters(Cfg(ContentMode.SFW))
+        f.the<StatusFilter>().state.filter { it.value in setOf("cancelled", "hiatus") }.forEach { it.state = Filter.TriState.STATE_EXCLUDE }
+        val q = f.toQuery("", Cfg(ContentMode.SFW), ListMode.FOR_YOU)
+        fun rec(status: String?) = Rec(mbId = 1, contentRating = "safe", status = status)
+        assertTrue(listOf("releasing", "completed", "upcoming", "unknown", null).all { q.matches(rec(it)) })
+        assertTrue(listOf("cancelled", "hiatus").none { q.matches(rec(it)) })
+        val mb = MangaBaka(Http({ client }, 0, "MangaBaka"), Cfg(ContentMode.SFW))
+        assertEquals(setOf("cancelled", "hiatus"), mb.filterParams(q).filter { it.first == "status_not" }.map { it.second }.toSet())
+        assertTrue(mb.filterParams(q).none { it.first == "status" })
+    }
+
+    @Test fun minimumChapters() {
+        fun q(text: String): Query {
+            val f = buildFilters(Cfg(ContentMode.SFW))
+            f.the<MinChaptersFilter>().state = text
+            return f.toQuery("", Cfg(ContentMode.SFW), ListMode.FOR_YOU)
+        }
+        fun rec(chapters: Int?) = Rec(mbId = 1, contentRating = "safe", chapters = chapters)
+        assertTrue(q(" 50 ").matches(rec(50)))
+        assertFalse(q("50").matches(rec(49)))
+        assertFalse("unknown count", q("50").matches(rec(null)))
+        assertTrue("chapters_lower" to "50" in MangaBaka(Http({ client }, 0, "MangaBaka"), Cfg(ContentMode.SFW)).filterParams(q("50")))
+        for (any in listOf("", "0", "abc")) assertTrue(q(any).matches(rec(null)))
+    }
+
     @Test fun nsfwShowSplitsDoujinshiFromManga() {
         val q = Query(contentRatings = ContentMode.NSFW.ratings)
         fun rec(type: String, vararg tags: Int) = Rec(mbId = 1, type = type, contentRating = "pornographic", genresKnown = true, tagIds = tags.toSet())
@@ -232,6 +260,9 @@ class FilterTest {
             val b = base.copy(mode = if (user.isNotBlank()) ListMode.FOR_YOU else ListMode.SEARCH)
             run("two genres", b.copy(includeGenres = listOf(g("Romance"), g("Comedy"))))
             run("status completed", b.copy(statuses = setOf("completed")))
+            run("not cancelled or hiatus", b.copy(excludeStatuses = setOf("cancelled", "hiatus")), 10)
+            run("50+ chapters (10+ in NSFW)", b.copy(minChapters = if (mode == ContentMode.SFW) 50 else 10), 5)
+            run("50+ chapters, popular, not cancelled", b.copy(sort = "popularity_asc", minChapters = 50, excludeStatuses = setOf("cancelled", "hiatus")), if (mode == ContentMode.SFW) 10 else 1)
             run("years 2018-2020", b.copy(yearFrom = 2018, yearTo = 2020))
             run("rating 75+", b.copy(minRating = 75))
             run("everything at once", b.copy(includeGenres = listOf(g("Romance")), excludeGenres = listOf(g("Tragedy")), statuses = setOf("completed"), yearFrom = 2012, minRating = 65))
@@ -240,6 +271,8 @@ class FilterTest {
             if (orders.drop(1).toSet().size < orders.size - 1) failures += "$mode: two sorts gave the same list"
             val seed = if (mode == ContentMode.SFW) "Frieren" else "Nana to Kaoru"
             run("similar to $seed", base.copy(mode = ListMode.SIMILAR, text = seed))
+            // AniList has no counts for running series, so this also needs MangaBaka's
+            run("similar, 30+ chapters", base.copy(mode = ListMode.SIMILAR, text = seed, minChapters = 30), 5)
             run("similar +Fantasy/Romance", base.copy(mode = ListMode.SIMILAR, text = seed, includeGenres = listOf(g(if (mode == ContentMode.SFW) "Fantasy" else "Romance"))))
             if (mode == ContentMode.NSFW) {
                 genresFor(GenreKind.NSFW, true).forEach { run("genre ${it.name}", b.copy(mode = ListMode.SEARCH, includeGenres = listOf(it)), 5) }

@@ -92,10 +92,11 @@ internal class Recommender(
 
     /** One fetch at a time per list: SY asks for the same one from its source page and again when it's opened. */
     private fun cached(q: Query, retryIncomplete: Boolean = false, compute: () -> Result): Result {
-        val asked = System.currentTimeMillis()
+        val before = results[q]?.second
         return synchronized(locks.getOrPut(q) { Any() }) {
+            // An incomplete list is retried if it was already there when asked, not if another request just fetched it
             val saved = results[q]?.takeIf { (t, r) ->
-                System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null && t < asked)
+                System.currentTimeMillis() - t < CACHE_MS && !(retryIncomplete && r.missing != null && r === before)
             }
             saved?.second ?: compute().also { results[q] = System.currentTimeMillis() to it }
         }
@@ -281,9 +282,10 @@ internal class Recommender(
 
         /** With [liked] titles, picks sharing their tags move up. */
         fun ranked(q: Query, bothActive: Boolean, liked: List<Rec> = emptyList()): List<Rec> {
+            // Chapter counts are checked last, once the best picks without one have been looked up
             val unique = byKey.values.distinct()
                 .filterNot(::excludes)
-                .filter(q::matches)
+                .filter(q.copy(minChapters = null)::matches)
             val maxAl = unique.maxOfOrNull { it.alRaw }?.takeIf { it > 0 } ?: 1.0
             val taste = if (liked.isEmpty()) emptyMap() else Taste(liked, unique).scores(unique)
             val (wMb, wAl) = if (bothActive) 0.5 to 0.5 else 1.0 to 1.0
@@ -296,8 +298,21 @@ internal class Recommender(
                 r.score = base * (0.55 + 0.45 * community)
                 taste[r]?.let { r.score = (r.score + 0.6 * it) * (1.0 + 0.1 * (r.because.size - 1).coerceIn(0, 4)) }
             }
-            return order(unique.sortedByDescending { it.score }, q.sort).onEach { why[it.url] = describe(it) }
+            return order(enoughChapters(unique.sortedByDescending { it.score }, q), q.sort).onEach { why[it.url] = describe(it) }
         }
+    }
+
+    /**
+     * AniList has no chapter count for series that are still running, so for the best of those MangaBaka's is used.
+     * Only a few, as each is a request of its own; the others are left out.
+     */
+    private fun Pool.enoughChapters(recs: List<Rec>, q: Query): List<Rec> {
+        if (q.minChapters == null) return recs
+        recs.filter { it.chapters == null && it.mbId == null }.take(CHAPTER_LOOKUPS).forEach { r ->
+            r.alId?.let(mb::byAniList)?.let(r::mergeFrom)
+        }
+        // Checked again, as MangaBaka may also have told more about them
+        return recs.filter(q::matches).filterNot(::excludes).distinctBy { it.url }
     }
 
     private fun describe(r: Rec): String = buildString {
@@ -314,6 +329,7 @@ internal class Recommender(
         private const val MIN_LIKED = 3
         private const val ADULT_SEEDS = 6
         private const val FAVOURITES = 4
+        private const val CHAPTER_LOOKUPS = 15
         private val SEED_STATUSES = setOf("CURRENT", "COMPLETED", "REPEATING")
     }
 }

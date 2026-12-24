@@ -17,8 +17,9 @@ normal source (global search or Migrate).
 * *Never show* setting: genres kept out of every list and out of the filter (Boys Love by default)
 * Any MangaBaka tag without a tick box can be typed under *Other genres*
 * Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
-* Filters: list, sort, type, status, genres (include/exclude), release years, minimum community score,
-  content rating, hide titles already on your lists
+* Save filters with the save button left of *Filter* in Komikku and TachiyomiSY (Mihon has none)
+* Filters: list, sort, type, status (include/exclude), genres (include/exclude), release years, minimum chapters,
+  minimum community score, content rating, hide titles already on your lists
 
 ## Setup
 1. Install the APK, then in the app: Browse → Extensions → trust *Tracker Recs*.

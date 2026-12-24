@@ -16,9 +16,11 @@ internal class TypeFilter : Filter.Group<Check>(
     TYPES.map { (v, n) -> Check(v, n, v in Query.DEFAULT_TYPES) },
 )
 
-internal class StatusFilter : Filter.Group<Check>(
-    "Publication status (none ticked = any)",
-    STATUSES.map { (v, n) -> Check(v, n, false) },
+internal class StatusTri(val value: String, name: String) : Filter.TriState(name)
+
+internal class StatusFilter : Filter.Group<StatusTri>(
+    "Publication status (tap twice to exclude)",
+    STATUSES.map { (v, n) -> StatusTri(v, n) },
 )
 
 internal class GenreTri(val genre: Genre) : Filter.TriState(genre.name)
@@ -36,6 +38,8 @@ internal class OtherGenresFilter : Filter.Text("Other genres, e.g. Vampires, -Zo
 
 internal class YearFrom : Filter.Text("Released from year, e.g. 2015")
 internal class YearTo : Filter.Text("Released up to year")
+
+internal class MinChaptersFilter : Filter.Text("Minimum chapters, e.g. 50")
 
 internal val RATINGS = listOf(null, 60, 70, 75, 80, 85, 90)
 
@@ -84,6 +88,7 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         add(OtherGenresFilter())
         add(YearFrom())
         add(YearTo())
+        add(MinChaptersFilter())
         add(MinRatingFilter())
         if (settings.allowedRatings.size > 1) add(ContentFilter(settings.allowedRatings))
         add(Filter.Separator())
@@ -105,7 +110,10 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
             }
             is SortFilter -> q = q.copy(sort = SORTS[f.state].second)
             is TypeFilter -> q = q.copy(types = f.state.filter { it.state }.map { it.value }.toSet())
-            is StatusFilter -> q = q.copy(statuses = f.state.filter { it.state }.map { it.value }.toSet())
+            is StatusFilter -> q = q.copy(
+                statuses = f.state.filter { it.isIncluded() }.map { it.value }.toSet(),
+                excludeStatuses = f.state.filter { it.isExcluded() }.map { it.value }.toSet(),
+            )
             is GenreFilter -> q = q.copy(
                 includeGenres = q.includeGenres + f.state.filter { it.isIncluded() }.map { it.genre },
                 excludeGenres = q.excludeGenres + f.state.filter { it.isExcluded() }.map { it.genre },
@@ -120,6 +128,7 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
             is NsfwShowFilter -> show = NsfwShow.values()[f.state]
             is YearFrom -> q = q.copy(yearFrom = f.state.trim().toIntOrNull())
             is YearTo -> q = q.copy(yearTo = f.state.trim().toIntOrNull())
+            is MinChaptersFilter -> q = q.copy(minChapters = f.state.trim().toIntOrNull()?.takeIf { it > 0 })
             is MinRatingFilter -> q = q.copy(minRating = RATINGS[f.state])
             is ContentFilter -> q = q.copy(
                 contentRatings = f.state.filter { it.state }.map { it.value },
