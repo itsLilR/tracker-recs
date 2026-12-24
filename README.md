@@ -41,7 +41,7 @@ Run `bash scripts/check-compat.sh` locally for the same check.
 
 ## Publishing an update
 `bash scripts/publish-repo.sh` builds the signed APK and pushes it to the `repo` branch (the store). Bump `extVersion` first.
-Store link for the apps: `https://raw.githubusercontent.com/lilrajoo/tracker-recs/repo/index.min.json`
+Store link for the apps: `https://raw.githubusercontent.com/itsLilR/tracker-recs/repo/index.min.json`
 
 ## Build
 `./gradlew :extension:assembleRelease` (JDK 17+). Release signing reads `signing.properties`
