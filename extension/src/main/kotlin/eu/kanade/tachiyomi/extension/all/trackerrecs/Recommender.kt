@@ -298,7 +298,7 @@ internal class Recommender(
                 r.score = base * (0.55 + 0.45 * community)
                 taste[r]?.let { r.score = (r.score + 0.6 * it) * (1.0 + 0.1 * (r.because.size - 1).coerceIn(0, 4)) }
             }
-            return order(enoughChapters(unique.sortedByDescending { it.score }, q), q.sort).onEach { why[it.url] = describe(it) }
+            return order(enoughChapters(unique.sortedByDescending { it.score }, q), q.sort).onEach { why[it.url] = Description.because(it) }
         }
     }
 
@@ -313,12 +313,6 @@ internal class Recommender(
         }
         // Checked again, as MangaBaka may also have told more about them
         return recs.filter(q::matches).filterNot(::excludes).distinctBy { it.url }
-    }
-
-    private fun describe(r: Rec): String = buildString {
-        append(r.reasons.joinToString(" + "))
-        if (r.because.isNotEmpty()) append("\nBecause you read: ").append(r.because.take(4).joinToString(", "))
-        if (r.alVotes > 0) append("\nAniList recommendation votes: ").append(r.alVotes)
     }
 
     companion object {
