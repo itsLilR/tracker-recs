@@ -17,8 +17,7 @@ normal source (global search or Migrate).
 * *Never show* setting: genres kept out of every list and out of the filter (Boys Love by default)
 * Any MangaBaka tag without a tick box can be typed under *Other genres*
 * Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
-* Filter presets: type a name under *Save the filters below as a preset* and press Filter; pick it under *Load a preset*
-  (after Reset, or the next time the source opens). Delete them in the settings. SFW and NSFW mode each have their own
+* Save filters with the save button left of *Filter* in Komikku and TachiyomiSY (Mihon has none)
 * Filters: list, sort, type, status (include/exclude), genres (include/exclude), release years, minimum chapters,
   minimum community score, content rating, hide titles already on your lists
 

@@ -2,8 +2,6 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
-import org.json.JSONArray
-import org.json.JSONObject
 
 // App-facing filter UI. Converted straight into a [Query]; nothing else uses these classes.
 
@@ -67,16 +65,6 @@ internal class ContentFilter(allowed: List<String>) : Filter.Group<Check>(
 /** Unticked again by the source once used, so it only ever refreshes once. */
 internal class RefreshFilter : Filter.CheckBox("Refresh now (don't use saved picks)", false)
 
-/** Back on "None" once loaded: the filters below then hold the preset's values and can be changed as usual. */
-internal class PresetFilter(val presets: List<Preset>) : Filter.Select<String>(
-    "Load a preset (replaces the filters below)",
-    (listOf(if (presets.isEmpty()) "None saved yet" else "None") + presets.map { it.name }).toTypedArray(),
-    0,
-)
-
-/** Emptied once saved. */
-internal class SavePresetFilter : Filter.Text("Save the filters below as a preset, type a name")
-
 internal class HideListedFilter(state: Boolean) : Filter.CheckBox("Hide titles already on my lists", state)
 internal class UseMangaBakaFilter : Filter.CheckBox("Use MangaBaka", true)
 internal class UseAniListFilter : Filter.CheckBox("Use AniList", true)
@@ -85,10 +73,6 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
     buildList {
         add(Filter.Header("\"For you\" shows your picks first, then all other titles matching the filters"))
         add(RefreshFilter())
-        // Always there, even with nothing saved: SY's own saved searches go by position
-        add(PresetFilter(settings.presets))
-        add(SavePresetFilter())
-        add(Filter.Separator())
         val nsfw = "pornographic" in settings.allowedRatings
         fun offered(kind: GenreKind) = genresFor(kind, nsfw) - settings.neverShow.toSet()
         if (nsfw) add(NsfwShowFilter(settings.nsfwShow))
@@ -169,91 +153,3 @@ private fun plainQuery(settings: Settings, mode: ListMode) = Query(
     contentRatings = settings.allowedRatings,
     hideListed = settings.hideListed,
 )
-
-// ------------------------------------------------------------------ presets
-
-/** Everything chosen, by name rather than position, so presets survive filters being added, moved or reworded. */
-internal fun FilterList.values(): JSONObject {
-    val o = JSONObject()
-    val include = JSONArray()
-    val exclude = JSONArray()
-    fun ticked(f: Filter.Group<Check>) = JSONArray(f.state.filter { it.state }.map { it.value })
-    for (f in this) {
-        when (f) {
-            is ListFilter -> o.put("list", ListMode.OFFERED[f.state].name)
-            is SortFilter -> o.put("sort", SORTS[f.state].second)
-            is TypeFilter -> o.put("types", ticked(f))
-            is StatusFilter -> {
-                o.put("status", JSONArray(f.state.filter { it.isIncluded() }.map { it.value }))
-                o.put("status_not", JSONArray(f.state.filter { it.isExcluded() }.map { it.value }))
-            }
-            is GenreFilter -> f.state.forEach { g ->
-                if (g.isIncluded()) include.put(g.genre.mbTagId.toString())
-                if (g.isExcluded()) exclude.put(g.genre.mbTagId.toString())
-            }
-            is NsfwShowFilter -> o.put("nsfw_show", NsfwShow.values()[f.state].key)
-            is OtherGenresFilter -> o.put("other_genres", f.state)
-            is YearFrom -> o.put("year_from", f.state)
-            is YearTo -> o.put("year_to", f.state)
-            is MinChaptersFilter -> o.put("min_chapters", f.state)
-            is MinRatingFilter -> o.put("min_rating", RATINGS[f.state] ?: 0)
-            is ContentFilter -> o.put("content", ticked(f))
-            is HideListedFilter -> o.put("hide_listed", f.state)
-            is UseMangaBakaFilter -> o.put("mangabaka", f.state)
-            is UseAniListFilter -> o.put("anilist", f.state)
-            else -> {}
-        }
-    }
-    return o.put("genres", include).put("genres_not", exclude)
-}
-
-/** Sets every filter to what [saved] holds. Filters newer than the preset get their default. */
-internal fun FilterList.load(saved: JSONObject, settings: Settings) {
-    val defaults = buildFilters(settings).values()
-    fun from(key: String) = if (saved.has(key)) saved else defaults
-    fun text(key: String) = from(key).optString(key)
-    fun flag(key: String) = from(key).optBoolean(key)
-    fun set(key: String) = from(key).arr(key).strings().toSet()
-    fun tri(value: String, key: String) = when (value) {
-        in set(key) -> Filter.TriState.STATE_INCLUDE
-        in set("${key}_not") -> Filter.TriState.STATE_EXCLUDE
-        else -> Filter.TriState.STATE_IGNORE
-    }
-    fun tick(f: Filter.Group<Check>, key: String) = set(key).let { on -> f.state.forEach { it.state = it.value in on } }
-    for (f in this) {
-        when (f) {
-            is ListFilter -> f.state = ListMode.OFFERED.indexOfFirst { it.name == text("list") }.coerceAtLeast(0)
-            is SortFilter -> f.state = SORTS.indexOfFirst { it.second == text("sort") }.coerceAtLeast(0)
-            is TypeFilter -> tick(f, "types")
-            is StatusFilter -> f.state.forEach { it.state = tri(it.value, "status") }
-            is GenreFilter -> f.state.forEach { it.state = tri(it.genre.mbTagId.toString(), "genres") }
-            is NsfwShowFilter -> f.state = NsfwShow.of(text("nsfw_show")).ordinal
-            is OtherGenresFilter -> f.state = text("other_genres")
-            is YearFrom -> f.state = text("year_from")
-            is YearTo -> f.state = text("year_to")
-            is MinChaptersFilter -> f.state = text("min_chapters")
-            is MinRatingFilter -> f.state = RATINGS.indexOf(from("min_rating").optInt("min_rating")).coerceAtLeast(0)
-            is ContentFilter -> tick(f, "content")
-            is HideListedFilter -> f.state = flag("hide_listed")
-            is UseMangaBakaFilter -> f.state = flag("mangabaka")
-            is UseAniListFilter -> f.state = flag("anilist")
-            else -> {}
-        }
-    }
-}
-
-/** Puts the preset picked in the filter, if any, into the other filters. */
-internal fun FilterList.loadPicked(settings: Settings) {
-    val f = filterIsInstance<PresetFilter>().firstOrNull() ?: return
-    val picked = f.presets.getOrNull(f.state - 1)
-    f.state = 0
-    picked?.let { load(it.values, settings) }
-}
-
-/** The preset to save if a name was typed, once. */
-internal fun FilterList.takeNewPreset(mode: ContentMode): Preset? {
-    val f = filterIsInstance<SavePresetFilter>().firstOrNull() ?: return null
-    val name = f.state.trim().ifEmpty { return null }
-    f.state = ""
-    return Preset(name, mode, values())
-}

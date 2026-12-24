@@ -156,6 +156,4 @@ interface Settings {
     /** Genres left out of every list and of the filter. */
     val neverShow: List<Genre> get() = emptyList()
     val seedCount: Int
-    /** Saved filters for the current content setting. */
-    val presets: List<Preset> get() = emptyList()
 }

@@ -156,63 +156,6 @@ class FilterTest {
         for (any in listOf("", "0", "abc")) assertTrue(q(any).matches(rec(null)))
     }
 
-    @Test fun presetsBringBackEveryFilter() {
-        for (mode in ContentMode.values()) {
-            val cfg = Cfg(mode)
-            val f = buildFilters(cfg)
-            // Change every filter there is
-            f.forEach { x ->
-                when (x) {
-                    is RefreshFilter, is PresetFilter, is SavePresetFilter -> {}
-                    is Filter.Select<*> -> x.state = 1
-                    is Filter.CheckBox -> x.state = !x.state
-                    is OtherGenresFilter -> x.state = "Gyaru"
-                    is Filter.Text -> x.state = "12"
-                    is Filter.Group<*> -> x.state.forEachIndexed { i, y ->
-                        if (y is Filter.TriState) y.state = i % 3
-                        if (y is Filter.CheckBox) y.state = i % 2 == 1
-                    }
-                    else -> {}
-                }
-            }
-            f.the<SavePresetFilter>().state = " Mine "
-            val wanted = f.toQuery("", cfg, ListMode.FOR_YOU)
-            val saved = Presets.read(Presets.write(listOf(f.takeNewPreset(mode)!!)))
-            assertEquals("Mine", saved.single().name)
-            assertEquals("saved only once", null, f.takeNewPreset(mode))
-
-            val with = object : Settings by cfg { override val presets = saved }
-            val g = buildFilters(with)
-            assertNotEquals(wanted, g.toQuery("", with, ListMode.FOR_YOU))
-            g.the<PresetFilter>().state = 1
-            g.loadPicked(with)
-            assertEquals(f.values().toString(), g.values().toString())
-            assertEquals(wanted, g.toQuery("", with, ListMode.FOR_YOU))
-            // Changes made after loading count, also when the next page is asked for
-            g.the<SortFilter>().state = 2
-            g.loadPicked(with)
-            assertEquals(SORTS[2].second, g.toQuery("", with, ListMode.FOR_YOU).sort)
-        }
-    }
-
-    @Test fun oldPresetsKeepWorkingWithNewFilters() {
-        val cfg = Cfg(ContentMode.SFW)
-        val f = buildFilters(cfg)
-        f.the<MinChaptersFilter>().state = "50"
-        f.load(org.json.JSONObject("""{"sort":"popularity_asc","genres":["9","123456"]}"""), cfg)
-        assertEquals(Query(sort = "popularity_asc", includeGenres = listOf(g("Romance")), contentRatings = ContentMode.SFW.ratings), f.toQuery("", cfg, ListMode.FOR_YOU))
-    }
-
-    @Test fun presetNamesAreReplacedPerMode() {
-        fun p(name: String, mode: ContentMode, sort: String) = Preset(name, mode, org.json.JSONObject().put("sort", sort))
-        var all = listOf(p("Romance", ContentMode.SFW, "a"), p("Other", ContentMode.SFW, "b"))
-        all = Presets.add(all, p("romance", ContentMode.SFW, "c"))
-        all = Presets.add(all, p("Romance", ContentMode.NSFW, "d"))
-        assertEquals(listOf("c", "b", "d"), all.map { it.values.getString("sort") })
-        assertEquals(emptyList<Preset>(), Presets.read(null))
-        assertEquals(emptyList<Preset>(), Presets.read("not json"))
-    }
-
     @Test fun nsfwShowSplitsDoujinshiFromManga() {
         val q = Query(contentRatings = ContentMode.NSFW.ratings)
         fun rec(type: String, vararg tags: Int) = Rec(mbId = 1, type = type, contentRating = "pornographic", genresKnown = true, tagIds = tags.toSet())
