@@ -6,6 +6,8 @@ class Rec(
     var alId: Int? = null,
     var title: String = "",
     var altTitles: List<String> = emptyList(),
+    /** The English names among them, for the title page. */
+    var englishTitles: List<String> = emptyList(),
     var cover: String? = null,
     /** Community rating 0–100 (MangaBaka meta rating, else AniList average). Never the user's own score. */
     var rating: Double? = null,
@@ -51,6 +53,7 @@ class Rec(
         if (alId == null) alId = o.alId
         if (title.isBlank()) title = o.title
         if (altTitles.isEmpty()) altTitles = o.altTitles
+        if (englishTitles.isEmpty()) englishTitles = o.englishTitles
         if (cover == null) cover = o.cover
         if (rating == null) rating = o.rating
         if (alRating == null) alRating = o.alRating
