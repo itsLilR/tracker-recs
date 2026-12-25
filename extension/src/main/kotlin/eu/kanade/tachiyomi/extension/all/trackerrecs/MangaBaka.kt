@@ -213,6 +213,7 @@ internal class MangaBaka(private val http: Http, private val settings: Settings)
         title = pickTitle(titles).ifBlank { o.str("title") ?: o.str("romanized_title") ?: "" }
         altTitles = (titles.mapNotNull { it.str("title") } + listOfNotNull(o.str("title"), o.str("native_title"), o.str("romanized_title")))
             .distinct().filter { it != title }
+        englishTitles = titles.filter { it.str("language") == "en" }.mapNotNull { it.str("title") }
         cover = coverUrl(o.obj("cover"))
         rating = o.dbl("rating")
         val al = o.obj("source")?.obj("anilist")

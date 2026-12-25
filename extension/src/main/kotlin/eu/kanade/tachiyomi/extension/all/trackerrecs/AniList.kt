@@ -117,6 +117,7 @@ internal class AniList(private val http: Http, private val settings: Settings) {
             else -> english ?: romaji ?: native
         }.orEmpty()
         altTitles = (listOfNotNull(english, romaji, native) + m.arr("synonyms").strings()).distinct().filter { it != title }
+        englishTitles = listOfNotNull(english)
         cover = m.obj("coverImage")?.str("large")
         alRating = (m.dbl("averageScore") ?: m.dbl("meanScore"))
         rating = alRating
