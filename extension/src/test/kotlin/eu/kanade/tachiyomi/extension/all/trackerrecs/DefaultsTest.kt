@@ -7,10 +7,10 @@ import org.junit.Test
 
 /** The default filters chosen in the settings. */
 class DefaultsTest {
-    private class Cfg(override val defaults: Defaults = Defaults()) : Settings {
+    private class Cfg(override var defaults: Defaults = Defaults()) : Settings {
         override val mangaBakaToken = ""
         override val aniListUser = ""
-        override val useMangaBaka = true
+        override var useMangaBaka = true
         override val useAniList = true
         override val allowedRatings = ContentMode.SFW.ratings
         override val titleLanguage = "en"
@@ -86,6 +86,42 @@ class DefaultsTest {
         val q = query(s, filters = f)
         assertEquals(null, q.minChapters)
         assertEquals(null, q.minRating)
+    }
+
+    @Test fun changedSettingsShowInAListTheAppAlreadyHas() {
+        val s = Cfg()
+        val held = HeldFilters { buildFilters(s) }
+        val list = held.give()
+        list.filterIsInstance<YearTo>().first().state = "2020"
+        s.defaults = chosen.copy(yearTo = null)
+        s.useMangaBaka = false
+        held.update()
+        val q = query(s, filters = list)
+        assertEquals(chosen.types, q.types)
+        assertEquals(chosen.statuses, q.statuses)
+        assertEquals(chosen.excludeStatuses, q.excludeStatuses)
+        assertEquals(chosen.yearFrom, q.yearFrom)
+        assertEquals(chosen.minRating, q.minRating)
+        assertEquals(chosen.minChapters, q.minChapters)
+        assertEquals("score_desc", q.sort)
+        assertEquals(false, q.useMangaBaka)
+        // Changed by hand, and no setting for it changed
+        assertEquals(2020, q.yearTo)
+    }
+
+    @Test fun anEarlierListFollowsEvenIfAnotherIsAskedForFirst() {
+        val s = Cfg()
+        val held = HeldFilters { buildFilters(s) }
+        val first = held.give()
+        s.defaults = chosen
+        held.give()
+        assertChosen(query(s, filters = first))
+    }
+
+    @Test fun boxesShowWhatIsSwitchedOff() {
+        val s = Cfg().apply { useMangaBaka = false }
+        assertEquals(false, buildFilters(s).filterIsInstance<UseMangaBakaFilter>().first().state)
+        assertEquals(query(s), defaultQuery(s, ListMode.FOR_YOU))
     }
 
     @Test fun aStatusBothShownAndHiddenIsHidden() {

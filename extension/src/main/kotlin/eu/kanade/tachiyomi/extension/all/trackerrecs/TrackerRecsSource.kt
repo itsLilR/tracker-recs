@@ -36,10 +36,15 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
     override val baseUrl = "https://mangabaka.org"
     override val supportsLatest = true
 
+    private val filterLists = HeldFilters { buildFilters(settings) }
+
+    /** Kept here, as SharedPreferences only holds its listeners weakly. */
+    private val onSettingsChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> filterLists.update() }
+
     private val prefs: SharedPreferences by lazy {
         // The app stores source settings in "source_<id>". Looked up through the framework rather
         // than the app's DI container, which has changed between app versions.
-        appContext().getSharedPreferences("source_$id", 0)
+        appContext().getSharedPreferences("source_$id", 0).also { it.registerOnSharedPreferenceChangeListener(onSettingsChanged) }
     }
 
     private val settings = object : Settings {
@@ -102,7 +107,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         aniListHttp.clear()
     }
 
-    override fun getFilterList(): FilterList = buildFilters(settings)
+    override fun getFilterList(): FilterList = filterLists.give()
 
     private suspend fun list(q: Query, page: Int): MangasPage = io {
         val start = System.currentTimeMillis()
