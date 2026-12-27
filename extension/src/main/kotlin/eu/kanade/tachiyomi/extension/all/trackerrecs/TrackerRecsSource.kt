@@ -129,6 +129,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         val age = (start - fetchedAt).takeIf { it > 0 }
         if (age == null && fetchedAt == toldAbout) return
         toldAbout = fetchedAt
+        // No picks to compare or call fresh; say why the list has none
+        result.switchedOff?.let { return say("$it is switched off, so these aren't personal picks", short = false) }
         var newCount: Int? = null
         // Only complete, unfiltered lists are comparable with each other
         if (age == null && result.missing == null && q == defaultQuery(settings, ListMode.FOR_YOU)) {
@@ -140,13 +142,15 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             }
             prefs.edit().putStringSet(key, now).apply()
         }
+        say(Freshness.message(age, result.missing, newCount), short = result.missing == null)
+    }
+
+    private fun say(text: String, short: Boolean) {
         if (!prefs.getBoolean(KEY_MESSAGES, true)) return
-        val text = Freshness.message(age, result.missing, newCount)
         val main = Handler(Looper.getMainLooper())
         main.post {
             runCatching {
-                // A failed tracker needs time to read. The rest only gets a second; Android's shortest is two, so it's closed by hand
-                val short = result.missing == null
+                // A problem needs time to read. The rest only gets a second; Android's shortest is two, so it's closed by hand
                 val toast = Toast.makeText(appContext(), text, if (short) Toast.LENGTH_SHORT else Toast.LENGTH_LONG)
                 toast.show()
                 if (short) main.postDelayed({ toast.cancel() }, MESSAGE_MS)
