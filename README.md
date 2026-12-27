@@ -9,11 +9,9 @@ normal source (global search or Migrate).
 * Both are merged: a title suggested by both ranks higher
 * Ranking uses the trackers' **community rating**, never your own scores
 * Placeholder chapters (real numbers and release dates from MangaUpdates where known), so a title in your library can be migrated to a real source with read progress matched by chapter number
-* Content setting: SFW (safe, suggestive, erotica) or NSFW only (pornographic)
+* Content setting: choose which content ratings are shown
 * Says how fresh the *For you* picks are when it opens; Filter → *Refresh now* fetches new ones
 * Sort any list, *For you* included, by popular this week or this month
-* NSFW mode has its own genres, and can show only doujinshi or only manga / manhwa
-* NSFW *For you* is based on the adult titles on your MangaBaka list, and favours the tags they share
 * *Never show* setting: genres kept out of every list and out of the filter (Boys Love by default)
 * Any MangaBaka tag without a tick box can be typed under *Other genres*
 * Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
@@ -61,7 +59,7 @@ public GraphQL, no login). Same idea as the manga one: it shows recommendations,
   No username set → AniList trending instead of an error. *Latest* = trending now. Search = AniList title search.
 * Filter lists: For you, Similar to a title (type it in the search box), Trending, Popular this season, Top rated, Upcoming; plus
   sort, format (TV / movie / OVA / ONA / special), status, genres include/exclude, release years, minimum rating, hide titles on my list.
-* Settings: AniList username (public profile), title language, Content (SFW or 18+), hide listed, how many titles to base picks on.
+* Settings: AniList username (public profile), title language, content rating, hide listed, how many titles to base picks on.
 * Placeholder episodes numbered 1..aired so far (movies get one), so a library entry can be migrated with progress matched by episode
   number. Playback fails with "Recommendations only. Use Migrate or global search to watch this."
 * Build: `./gradlew :anime-extension:assembleRelease` → `anime-extension/build/outputs/apk/release/`. Same signing as the manga
