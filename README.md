@@ -14,7 +14,7 @@ normal source (global search or Migrate).
 * Sort any list, *For you* included, by popular this week or this month
 * *Never show* setting: genres kept out of every list and out of the filter (Boys Love by default)
 * Any MangaBaka tag without a tick box can be typed under *Other genres*
-* Search and *Similar to* understand long doujinshi titles like `[Circle (Artist)] Romaji | English [English]`
+* Search and *Similar to* understand long titles like `[Group] Romaji | English [English]`
 * Save filters with the save button left of *Filter* in Komikku and TachiyomiSY (Mihon has none)
 * Filters: list, sort, type, status (include/exclude), genres (include/exclude), release years, minimum chapters,
   minimum community score, content rating, hide titles already on your lists
