@@ -9,6 +9,8 @@ import android.widget.Toast
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.MultiSelectListPreference
+import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
@@ -51,7 +53,20 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val nsfwShow get() = NsfwShow.of(prefs.getString(KEY_NSFW_SHOW, null))
         override val neverShow get() = neverShown(neverIds())
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
+        override val defaults get() = Defaults(
+            sort = prefs.getString(KEY_SORT, null) ?: Defaults().sort,
+            // Nothing ticked would let novels in, so it means the usual types
+            types = prefs.getStringSet(KEY_TYPES, null)?.takeIf { it.isNotEmpty() }?.toSet() ?: Query.DEFAULT_TYPES,
+            statuses = prefs.getStringSet(KEY_STATUSES, null).orEmpty().toSet(),
+            excludeStatuses = prefs.getStringSet(KEY_NO_STATUSES, null).orEmpty().toSet(),
+            yearFrom = number(KEY_YEAR_FROM),
+            yearTo = number(KEY_YEAR_TO),
+            minRating = prefs.getString(KEY_MIN_RATING, null)?.toIntOrNull(),
+            minChapters = number(KEY_MIN_CHAPTERS),
+        )
     }
+
+    private fun number(key: String): Int? = prefs.getString(key, "")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
     private fun contentMode(): ContentMode = ContentMode.of(prefs.getString(KEY_CONTENT, null))
 
@@ -222,10 +237,24 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         val ctx = screen.context
-        val clear = androidx.preference.Preference.OnPreferenceChangeListener { _, _ ->
+        val clear = Preference.OnPreferenceChangeListener { _, _ ->
             recommender.clearCache()
             true
         }
+
+        // A group has to be on the screen before anything is put in it
+        fun group(name: String) = PreferenceCategory(ctx).apply {
+            title = name
+            isIconSpaceReserved = false
+        }.also(screen::addPreference)
+
+        fun PreferenceCategory.add(p: Preference) {
+            p.isIconSpaceReserved = false
+            p.isSingleLineTitle = false
+            addPreference(p)
+        }
+
+        val accounts = group("Accounts")
 
         EditTextPreference(ctx).apply {
             key = KEY_TOKEN
@@ -240,7 +269,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
                 recommender.clearCache()
                 true
             }
-        }.also(screen::addPreference)
+        }.also(accounts::add)
 
         EditTextPreference(ctx).apply {
             key = KEY_ANILIST_USER
@@ -252,7 +281,79 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
                 recommender.clearCache()
                 true
             }
-        }.also(screen::addPreference)
+        }.also(accounts::add)
+
+        val filters = group("Default filters")
+
+        // The next For you list is a different one, so comparing it with the last would call everything new
+        fun changed() {
+            recommender.clearCache()
+            val edit = prefs.edit()
+            prefs.all.keys.filter { it.startsWith(KEY_LAST_PICKS) }.forEach { edit.remove(it) }
+            edit.apply()
+        }
+
+        fun choice(prefKey: String, name: String, choices: List<Pair<String, String>>) = ListPreference(ctx).apply {
+            key = prefKey
+            title = name
+            dialogTitle = name
+            entries = choices.map { it.first }.toTypedArray()
+            entryValues = choices.map { it.second }.toTypedArray()
+            setDefaultValue(choices.first().second)
+            summary = "%s"
+            setOnPreferenceChangeListener { _, _ ->
+                changed()
+                true
+            }
+        }.also(filters::add)
+
+        fun ticks(prefKey: String, name: String, choices: List<Pair<String, String>>, ticked: Set<String>, none: String) {
+            fun describe(values: Collection<*>) =
+                choices.filter { it.first in values }.joinToString { it.second }.ifEmpty { none }
+            MultiSelectListPreference(ctx).apply {
+                key = prefKey
+                title = name
+                dialogTitle = name
+                entries = choices.map { it.second }.toTypedArray()
+                entryValues = choices.map { it.first }.toTypedArray()
+                setDefaultValue(ticked)
+                summary = describe(prefs.getStringSet(prefKey, null) ?: ticked)
+                setOnPreferenceChangeListener { p, v ->
+                    p.summary = describe(v as Set<*>)
+                    changed()
+                    true
+                }
+            }.also(filters::add)
+        }
+
+        fun typed(prefKey: String, name: String, hint: String) {
+            fun describe(value: String) = value.trim().toIntOrNull()?.takeIf { it > 0 }?.toString() ?: "Any"
+            EditTextPreference(ctx).apply {
+                key = prefKey
+                title = name
+                dialogTitle = name
+                dialogMessage = hint
+                setDefaultValue("")
+                summary = describe(prefs.getString(prefKey, "").orEmpty())
+                setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_NUMBER }
+                setOnPreferenceChangeListener { p, v ->
+                    p.summary = describe(v as String)
+                    changed()
+                    true
+                }
+            }.also(filters::add)
+        }
+
+        choice(KEY_SORT, "Sort by", SORTS)
+        ticks(KEY_TYPES, "Type", TYPES, Query.DEFAULT_TYPES, "All except novels")
+        ticks(KEY_STATUSES, "Publication status: only show", STATUSES, emptySet(), "Any")
+        ticks(KEY_NO_STATUSES, "Publication status: hide", STATUSES, emptySet(), "None")
+        choice(KEY_MIN_RATING, "Minimum community score", RATINGS.map { (if (it == null) "Any" else "$it+") to (it?.toString() ?: "") })
+        typed(KEY_MIN_CHAPTERS, "Minimum chapters", "For example 50. Leave empty for any.")
+        typed(KEY_YEAR_FROM, "Released from year", "For example 2015. Leave empty for any.")
+        typed(KEY_YEAR_TO, "Released up to year", "Leave empty for any.")
+
+        val picks = group("Recommendations")
 
         SwitchPreferenceCompat(ctx).apply {
             key = KEY_USE_MB
@@ -260,7 +361,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             summary = "Personal For You picks, similar titles and readers-also-like"
             setDefaultValue(true)
             setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
+        }.also(picks::add)
 
         SwitchPreferenceCompat(ctx).apply {
             key = KEY_USE_AL
@@ -268,7 +369,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             summary = "Community recommendations for what you're reading and have read"
             setDefaultValue(true)
             setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
+        }.also(picks::add)
 
         SwitchPreferenceCompat(ctx).apply {
             key = KEY_HIDE_LISTED
@@ -276,7 +377,20 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             summary = "Anything on your MangaBaka or AniList list, whatever its status"
             setDefaultValue(true)
             setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
+        }.also(picks::add)
+
+        ListPreference(ctx).apply {
+            key = KEY_SEEDS
+            title = "AniList titles to base picks on"
+            entries = arrayOf("25 most recent", "50 most recent", "100 most recent")
+            entryValues = arrayOf("25", "50", "100")
+            setDefaultValue("50")
+            dialogTitle = "Titles to base picks on"
+            summary = "%s"
+            setOnPreferenceChangeListener(clear)
+        }.also(picks::add)
+
+        val content = group("Content")
 
         ListPreference(ctx).apply {
             key = KEY_CONTENT
@@ -284,9 +398,10 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             entries = ContentMode.values().map { it.label }.toTypedArray()
             entryValues = ContentMode.values().map { it.key }.toTypedArray()
             setDefaultValue(contentMode().key)
+            dialogTitle = "Content"
             summary = "%s"
             setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
+        }.also(content::add)
 
         ListPreference(ctx).apply {
             key = KEY_NSFW_SHOW
@@ -294,9 +409,10 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             entries = NsfwShow.values().map { it.label }.toTypedArray()
             entryValues = NsfwShow.values().map { it.key }.toTypedArray()
             setDefaultValue(NsfwShow.ALL.key)
+            dialogTitle = "Doujinshi or manga"
             summary = "%s"
             setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
+        }.also(content::add)
 
         MultiSelectListPreference(ctx).apply {
             key = KEY_NEVER
@@ -313,7 +429,9 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
                 recommender.clearCache()
                 true
             }
-        }.also(screen::addPreference)
+        }.also(content::add)
+
+        val display = group("Display")
 
         ListPreference(ctx).apply {
             key = KEY_TITLE_LANG
@@ -321,26 +439,17 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             entries = arrayOf("English", "Romaji", "Native")
             entryValues = arrayOf("en", "romaji", "native")
             setDefaultValue("en")
+            dialogTitle = "Title language"
             summary = "%s"
             setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
-
-        ListPreference(ctx).apply {
-            key = KEY_SEEDS
-            title = "AniList: how many of your titles to base picks on"
-            entries = arrayOf("25 most recent", "50 most recent", "100 most recent")
-            entryValues = arrayOf("25", "50", "100")
-            setDefaultValue("50")
-            summary = "%s"
-            setOnPreferenceChangeListener(clear)
-        }.also(screen::addPreference)
+        }.also(display::add)
 
         SwitchPreferenceCompat(ctx).apply {
             key = KEY_MESSAGES
             title = "Say how fresh the picks are"
             summary = "Short message when For you opens: new, nothing new, or saved from earlier"
             setDefaultValue(true)
-        }.also(screen::addPreference)
+        }.also(display::add)
     }
 
     /** 1.6.9 had no default and may have saved an empty choice, so its choice is added to the default. */
@@ -369,6 +478,14 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_HIDE_LISTED = "hide_listed"
         private const val KEY_SEEDS = "anilist_seeds"
         private const val KEY_MESSAGES = "freshness_messages"
+        private const val KEY_SORT = "default_sort"
+        private const val KEY_TYPES = "default_types"
+        private const val KEY_STATUSES = "default_statuses"
+        private const val KEY_NO_STATUSES = "default_hidden_statuses"
+        private const val KEY_MIN_RATING = "default_min_score"
+        private const val KEY_MIN_CHAPTERS = "default_min_chapters"
+        private const val KEY_YEAR_FROM = "default_year_from"
+        private const val KEY_YEAR_TO = "default_year_to"
         private const val MESSAGE_MS = 1000L
         private const val KEY_LAST_PICKS = "last_picks_"
 

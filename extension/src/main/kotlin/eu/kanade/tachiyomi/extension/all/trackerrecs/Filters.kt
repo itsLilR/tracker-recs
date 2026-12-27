@@ -7,20 +7,31 @@ import eu.kanade.tachiyomi.source.model.FilterList
 
 internal class ListFilter : Filter.Select<String>("List (where titles come from)", ListMode.OFFERED.map { it.label }.toTypedArray(), 0)
 
-internal class SortFilter : Filter.Select<String>("Sort by", SORTS.map { it.first }.toTypedArray(), 0)
+internal class SortFilter(default: String) : Filter.Select<String>(
+    "Sort by",
+    SORTS.map { it.first }.toTypedArray(),
+    SORTS.indexOfFirst { it.second == default }.coerceAtLeast(0),
+)
 
 internal class Check(val value: String, name: String, state: Boolean) : Filter.CheckBox(name, state)
 
-internal class TypeFilter : Filter.Group<Check>(
+internal class TypeFilter(ticked: Set<String>) : Filter.Group<Check>(
     "Type",
-    TYPES.map { (v, n) -> Check(v, n, v in Query.DEFAULT_TYPES) },
+    TYPES.map { (v, n) -> Check(v, n, v in ticked) },
 )
 
-internal class StatusTri(val value: String, name: String) : Filter.TriState(name)
+internal class StatusTri(val value: String, name: String, state: Int) : Filter.TriState(name, state)
 
-internal class StatusFilter : Filter.Group<StatusTri>(
+internal class StatusFilter(included: Set<String>, excluded: Set<String>) : Filter.Group<StatusTri>(
     "Publication status (tap twice to exclude)",
-    STATUSES.map { (v, n) -> StatusTri(v, n) },
+    STATUSES.map { (v, n) ->
+        val state = when (v) {
+            in excluded -> Filter.TriState.STATE_EXCLUDE
+            in included -> Filter.TriState.STATE_INCLUDE
+            else -> Filter.TriState.STATE_IGNORE
+        }
+        StatusTri(v, n, state)
+    },
 )
 
 internal class GenreTri(val genre: Genre) : Filter.TriState(genre.name)
@@ -36,17 +47,17 @@ internal class NsfwShowFilter(default: NsfwShow) :
 /** For genres that aren't ticked above; see [OtherGenres]. */
 internal class OtherGenresFilter : Filter.Text("Other genres, e.g. Vampires, -Zombies")
 
-internal class YearFrom : Filter.Text("Released from year, e.g. 2015")
-internal class YearTo : Filter.Text("Released up to year")
+internal class YearFrom(year: Int?) : Filter.Text("Released from year, e.g. 2015", year?.toString().orEmpty())
+internal class YearTo(year: Int?) : Filter.Text("Released up to year", year?.toString().orEmpty())
 
-internal class MinChaptersFilter : Filter.Text("Minimum chapters, e.g. 50")
+internal class MinChaptersFilter(chapters: Int?) : Filter.Text("Minimum chapters, e.g. 50", chapters?.toString().orEmpty())
 
 internal val RATINGS = listOf(null, 60, 70, 75, 80, 85, 90)
 
-internal class MinRatingFilter : Filter.Select<String>(
+internal class MinRatingFilter(default: Int?) : Filter.Select<String>(
     "Minimum community score",
     RATINGS.map { if (it == null) "Any" else "$it+" }.toTypedArray(),
-    0,
+    RATINGS.indexOf(default).coerceAtLeast(0),
 )
 
 private val RATING_NAMES = mapOf(
@@ -77,19 +88,20 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         fun offered(kind: GenreKind) = genresFor(kind, nsfw) - settings.neverShow.toSet()
         if (nsfw) add(NsfwShowFilter(settings.nsfwShow))
         add(ListFilter())
-        add(SortFilter())
+        val d = settings.defaults
+        add(SortFilter(d.sort))
         add(Filter.Separator())
-        add(TypeFilter())
-        add(StatusFilter())
+        add(TypeFilter(d.types))
+        add(StatusFilter(d.statuses, d.excludeStatuses))
         if (nsfw) add(GenreFilter("NSFW genres", offered(GenreKind.NSFW)))
         add(GenreFilter(if (nsfw) "Story genres" else "Genres", offered(GenreKind.STORY)))
         if (!nsfw) add(GenreFilter("Mature genres", offered(GenreKind.MATURE)))
         add(Filter.Header("Type any other genre or tag below. Commas between them, - in front to exclude"))
         add(OtherGenresFilter())
-        add(YearFrom())
-        add(YearTo())
-        add(MinChaptersFilter())
-        add(MinRatingFilter())
+        add(YearFrom(d.yearFrom))
+        add(YearTo(d.yearTo))
+        add(MinChaptersFilter(d.minChapters))
+        add(MinRatingFilter(d.minRating))
         if (settings.allowedRatings.size > 1) add(ContentFilter(settings.allowedRatings))
         add(Filter.Separator())
         add(HideListedFilter(settings.hideListed))
@@ -141,15 +153,46 @@ internal fun FilterList.toQuery(text: String, settings: Settings, defaultMode: L
     }
     // List left on its default: "For you" if nothing was typed, else a title search.
     if (!modeTouched) q = q.copy(mode = if (q.text.isBlank()) defaultMode else ListMode.SEARCH)
+    if (q.mode == ListMode.SEARCH && q.text.isNotBlank()) q = q.withoutDefaults(settings.defaults)
     // Never outside the content setting; nothing ticked = everything it allows
     q = q.copy(contentRatings = q.contentRatings.filter { it in settings.allowedRatings }.ifEmpty { settings.allowedRatings })
     return q.show(show).without(settings.neverShow)
 }
 
+/**
+ * Searching for a title by name must find it, so what is still on its default doesn't narrow the search.
+ * Filters changed by hand still do.
+ */
+private fun Query.withoutDefaults(d: Defaults): Query {
+    val plain = Query()
+    return copy(
+        sort = if (sort == d.sort) plain.sort else sort,
+        types = if (types == d.types) plain.types else types,
+        statuses = if (statuses == d.statuses - d.excludeStatuses) plain.statuses else statuses,
+        excludeStatuses = if (excludeStatuses == d.excludeStatuses) plain.excludeStatuses else excludeStatuses,
+        yearFrom = yearFrom.takeIf { it != d.yearFrom },
+        yearTo = yearTo.takeIf { it != d.yearTo },
+        minRating = minRating.takeIf { it != d.minRating },
+        minChapters = minChapters.takeIf { it != d.minChapters },
+    )
+}
+
 internal fun defaultQuery(settings: Settings, mode: ListMode) = plainQuery(settings, mode).show(settings.nsfwShow).without(settings.neverShow)
 
-private fun plainQuery(settings: Settings, mode: ListMode) = Query(
-    mode = mode,
-    contentRatings = settings.allowedRatings,
-    hideListed = settings.hideListed,
-)
+private fun plainQuery(settings: Settings, mode: ListMode): Query {
+    val d = settings.defaults
+    return Query(
+        mode = mode,
+        // The Latest tab is its own order
+        sort = if (mode == ListMode.TRENDING_7D) Query().sort else d.sort,
+        types = d.types,
+        statuses = d.statuses - d.excludeStatuses,
+        excludeStatuses = d.excludeStatuses,
+        yearFrom = d.yearFrom,
+        yearTo = d.yearTo,
+        minRating = d.minRating,
+        minChapters = d.minChapters,
+        contentRatings = settings.allowedRatings,
+        hideListed = settings.hideListed,
+    )
+}

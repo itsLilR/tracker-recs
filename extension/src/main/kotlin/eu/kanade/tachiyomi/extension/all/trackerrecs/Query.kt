@@ -141,6 +141,18 @@ data class Query(
 
 fun Rec.has(g: Genre) = tagIds?.any { it == g.mbTagId || it in g.subTags } == true || g.name in genres || g.aniList.any { it in genres }
 
+/** What the filters start on, chosen in the settings. Also used by the Popular and Latest tabs. */
+data class Defaults(
+    val sort: String = "relevance_desc",
+    val types: Set<String> = Query.DEFAULT_TYPES,
+    val statuses: Set<String> = emptySet(),
+    val excludeStatuses: Set<String> = emptySet(),
+    val yearFrom: Int? = null,
+    val yearTo: Int? = null,
+    val minRating: Int? = null,
+    val minChapters: Int? = null,
+)
+
 /** Settings the logic needs. Implemented over SharedPreferences by the source. */
 interface Settings {
     val mangaBakaToken: String
@@ -155,5 +167,6 @@ interface Settings {
     val nsfwShow: NsfwShow get() = NsfwShow.ALL
     /** Genres left out of every list and of the filter. */
     val neverShow: List<Genre> get() = emptyList()
+    val defaults: Defaults get() = Defaults()
     val seedCount: Int
 }
