@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.extension.all.trackerrecs
 
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
+import java.lang.ref.WeakReference
 
 // App-facing filter UI. Converted straight into a [Query]; nothing else uses these classes.
 
@@ -77,8 +78,50 @@ internal class ContentFilter(allowed: List<String>) : Filter.Group<Check>(
 internal class RefreshFilter : Filter.CheckBox("Refresh now (don't use saved picks)", false)
 
 internal class HideListedFilter(state: Boolean) : Filter.CheckBox("Hide titles already on my lists", state)
-internal class UseMangaBakaFilter : Filter.CheckBox("Use MangaBaka", true)
-internal class UseAniListFilter : Filter.CheckBox("Use AniList", true)
+internal class UseMangaBakaFilter(state: Boolean) : Filter.CheckBox("Use MangaBaka", state)
+internal class UseAniListFilter(state: Boolean) : Filter.CheckBox("Use AniList", state)
+
+/**
+ * The filter lists the app is holding. It asks for one when a source is opened and keeps it, so a setting
+ * changed after that has to be written into it. Only what the setting changed is touched. Filters that a
+ * setting adds or removes (content, never show) still need Reset.
+ */
+internal class HeldFilters(private val build: () -> FilterList) {
+    private val held = mutableListOf<WeakReference<FilterList>>()
+
+    /** What the settings said the last time the held lists were looked at. */
+    private var seen: FilterList? = null
+
+    @Synchronized
+    fun give(): FilterList {
+        update()
+        return build().also { held += WeakReference(it) }
+    }
+
+    @Synchronized
+    fun update() {
+        val now = build()
+        val before = seen
+        seen = now
+        held.removeAll { it.get() == null }
+        if (before != null) held.forEach { list -> list.get()?.let { follow(it, before, now) } }
+    }
+
+    private fun follow(mine: List<Any?>, before: List<Any?>, now: List<Any?>) {
+        fun List<Any?>.same(f: Filter<*>) = filterIsInstance<Filter<*>>().firstOrNull { it.javaClass == f.javaClass && it.name == f.name }
+        for (f in mine.filterIsInstance<Filter<*>>()) {
+            val old = before.same(f)?.state ?: continue
+            val new = now.same(f)?.state ?: continue
+            val state = f.state
+            if (state is List<*> && old is List<*> && new is List<*>) {
+                follow(state, old, new)
+            } else if (old != new) {
+                @Suppress("UNCHECKED_CAST")
+                (f as Filter<Any>).state = new
+            }
+        }
+    }
+}
 
 internal fun buildFilters(settings: Settings): FilterList = FilterList(
     buildList {
@@ -93,8 +136,8 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         add(Filter.Separator())
         add(TypeFilter(d.types))
         add(StatusFilter(d.statuses, d.excludeStatuses))
-        if (nsfw) add(GenreFilter("NSFW genres", offered(GenreKind.NSFW)))
         add(GenreFilter(if (nsfw) "Story genres" else "Genres", offered(GenreKind.STORY)))
+        if (nsfw) add(GenreFilter("NSFW genres", offered(GenreKind.NSFW)))
         if (!nsfw) add(GenreFilter("Mature genres", offered(GenreKind.MATURE)))
         add(Filter.Header("Type any other genre or tag below. Commas between them, - in front to exclude"))
         add(OtherGenresFilter())
@@ -105,8 +148,8 @@ internal fun buildFilters(settings: Settings): FilterList = FilterList(
         if (settings.allowedRatings.size > 1) add(ContentFilter(settings.allowedRatings))
         add(Filter.Separator())
         add(HideListedFilter(settings.hideListed))
-        add(UseMangaBakaFilter())
-        add(UseAniListFilter())
+        add(UseMangaBakaFilter(settings.useMangaBaka))
+        add(UseAniListFilter(settings.useAniList))
     },
 )
 
@@ -194,5 +237,7 @@ private fun plainQuery(settings: Settings, mode: ListMode): Query {
         minChapters = d.minChapters,
         contentRatings = settings.allowedRatings,
         hideListed = settings.hideListed,
+        useMangaBaka = settings.useMangaBaka,
+        useAniList = settings.useAniList,
     )
 }
