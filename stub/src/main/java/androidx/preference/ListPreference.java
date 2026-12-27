@@ -3,7 +3,7 @@ package androidx.preference;
 import android.content.Context;
 
 @SuppressWarnings("unused")
-public class ListPreference extends Preference {
+public class ListPreference extends DialogPreference {
 
   public ListPreference(Context context) {
     super(context);

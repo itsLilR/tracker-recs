@@ -15,6 +15,7 @@ normal source (global search or Migrate).
 * *Never show* setting: genres kept out of every list and out of the filter (Boys Love by default)
 * Any MangaBaka tag without a tick box can be typed under *Other genres*
 * Search and *Similar to* understand long titles like `[Group] Romaji | English [English]`
+* Default filters in the settings (sort, type, status, score, chapters, years) for what you browse; a title search ignores them
 * Save filters with the save button left of *Filter* in Komikku and TachiyomiSY (Mihon has none)
 * Filters: list, sort, type, status (include/exclude), genres (include/exclude), release years, minimum chapters,
   minimum community score, content rating, hide titles already on your lists

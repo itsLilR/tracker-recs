@@ -17,6 +17,26 @@ public class Preference {
     throw new RuntimeException("Stub!");
   }
 
+  public Context getContext() {
+    throw new RuntimeException("Stub!");
+  }
+
+  public void setIconSpaceReserved(boolean iconSpaceReserved) {
+    throw new RuntimeException("Stub!");
+  }
+
+  public boolean isIconSpaceReserved() {
+    throw new RuntimeException("Stub!");
+  }
+
+  public void setSingleLineTitle(boolean singleLineTitle) {
+    throw new RuntimeException("Stub!");
+  }
+
+  public boolean isSingleLineTitle() {
+    throw new RuntimeException("Stub!");
+  }
+
   public CharSequence getTitle() {
     throw new RuntimeException("Stub!");
   }

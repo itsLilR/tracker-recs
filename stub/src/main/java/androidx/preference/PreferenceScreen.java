@@ -3,13 +3,10 @@ package androidx.preference;
 import android.content.Context;
 
 @SuppressWarnings("unused")
-public class PreferenceScreen {
+public final class PreferenceScreen extends PreferenceGroup {
 
-  public boolean addPreference(Preference preference) {
-    throw new RuntimeException("Stub!");
-  }
-
-  public Context getContext() {
+  private PreferenceScreen(Context context) {
+    super(context);
     throw new RuntimeException("Stub!");
   }
 }
