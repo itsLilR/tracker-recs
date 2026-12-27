@@ -99,6 +99,37 @@ class ForYouTest {
         assertTrue("opening again retries", requests.size > sent)
     }
 
+    @Test fun switchedOffAccountStillListsTitles() {
+        val off = object : Settings by settings {
+            override val mangaBakaToken = ""
+            override val aniListUser = "x"
+            override val useAniList = false
+        }
+        val r = recommender(off)
+        val q = Query(useAniList = false)
+        val recs = r.page(q, 1).first
+        assertTrue(recs.isNotEmpty())
+        assertEquals("AniList", r.saved(q)!!.second.switchedOff)
+        assertEquals("Matches your filters (not a personal pick)", r.why[recs.first().url])
+        assertTrue("no account is asked", requests.none { "/my/" in it.url.encodedPath || "anilist" in it.url.host })
+    }
+
+    @Test fun everythingSwitchedOffSaysSo() {
+        val off = object : Settings by settings {
+            override val useMangaBaka = false
+            override val aniListUser = "x"
+            override val useAniList = false
+        }
+        val e = org.junit.Assert.assertThrows(ApiException::class.java) { recommender(off).page(Query(), 1) }
+        assertTrue(e.message!!.startsWith("No picks, as MangaBaka and AniList are switched off"))
+    }
+
+    @Test fun noAccountAsksForOne() {
+        val none = object : Settings by settings { override val mangaBakaToken = "" }
+        val e = org.junit.Assert.assertThrows(ApiException::class.java) { recommender(none).page(Query(), 1) }
+        assertTrue(e.message!!.startsWith("Add your MangaBaka token"))
+    }
+
     @Test fun freshnessMessages() {
         assertEquals("Picks updated just now: 3 new", Freshness.message(null, null, 3))
         assertEquals("Picks updated just now: nothing new since last time", Freshness.message(null, null, 0))

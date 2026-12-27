@@ -22,8 +22,11 @@ internal class Recommender(
     private val al: AniList,
     private val settings: Settings,
 ) {
-    /** [missing] = a tracker that failed and why, e.g. "AniList (timed out)". Its picks aren't in [recs]. */
-    class Result(val recs: List<Rec>, val missing: String? = null)
+    /**
+     * [missing] = a tracker that failed and why, e.g. "AniList (timed out)". Its picks aren't in [recs].
+     * [switchedOff] = the accounts that are filled in but turned off, when that leaves nothing to make picks from.
+     */
+    class Result(val recs: List<Rec>, val missing: String? = null, val switchedOff: String? = null)
 
     private val results = ConcurrentHashMap<Query, Pair<Long, Result>>()
     private var mbLibrary: Pair<Long, List<MangaBaka.LibEntry>>? = null
@@ -107,12 +110,7 @@ internal class Recommender(
     private fun forYou(q: Query): Result {
         val useMb = q.useMangaBaka && settings.useMangaBaka && settings.mangaBakaToken.isNotBlank()
         val useAl = q.useAniList && settings.useAniList && settings.aniListUser.isNotBlank()
-        if (!useMb && !useAl) {
-            throw ApiException(
-                "Add your MangaBaka token and/or AniList username in this extension's settings " +
-                    "(Browse → Extensions → Tracker Recs → ⚙), or pick another list in Filter.",
-            )
-        }
+        if (!useMb && !useAl) return noPicks(q)
         val pool = Pool()
         val errors = LinkedHashMap<String, Throwable>()
         var liked = emptyList<Rec>()
@@ -142,6 +140,29 @@ internal class Recommender(
         }
         if (pool.isEmpty() && errors.isNotEmpty()) throw errors.values.first()
         return Result(pool.ranked(q, bothActive = useMb && useAl, liked = liked), errors.entries.firstOrNull()?.let { "${it.key} (${reasonOf(it.value)})" })
+    }
+
+    /**
+     * With no account to use, there is something to set up. With one that is only switched off, the list
+     * carries on with everything that matches the filters, see [more].
+     */
+    private fun noPicks(q: Query): Result {
+        val off = listOfNotNull(
+            "MangaBaka".takeIf { settings.mangaBakaToken.isNotBlank() },
+            "AniList".takeIf { settings.aniListUser.isNotBlank() },
+        ).joinToString(" and ")
+        if (off.isEmpty()) {
+            throw ApiException(
+                "Add your MangaBaka token and/or AniList username in this extension's settings " +
+                    "(Browse → Extensions → Tracker Recs → ⚙), or pick another list in Filter.",
+            )
+        }
+        if (!q.useMangaBaka || !settings.useMangaBaka) {
+            throw ApiException(
+                "No picks, as $off ${if (" and " in off) "are" else "is"} switched off. Check the Use switches in Filter and in this extension's settings, or pick another list in Filter.",
+            )
+        }
+        return Result(emptyList(), switchedOff = off)
     }
 
     /** The adult titles on the user's MangaBaka list, with their tags. Dropped ones say nothing about taste. */
