@@ -24,7 +24,8 @@ normal source (global search or Migrate).
 1. Install the APK, then in the app: Browse → Extensions → trust *Tracker Recs*.
 2. Open its settings (⚙):
    * **MangaBaka token**: mangabaka.org → Settings → Developer → Personal access tokens → create one, paste it.
-     It is stored only in the app's settings on your phone.
+     It is saved in the app's settings on your phone, and left out of the app's backups unless you include
+     sensitive settings. Without them, paste it again after restoring a backup.
    * **AniList username**: your profile/list must be public.
 3. Browse → Tracker Recs. *Popular* = For you, *Latest* = popular this week, Filter for everything else.
    Pick *Similar to the title you search* in the List filter and search a title to get recommendations for one series.
