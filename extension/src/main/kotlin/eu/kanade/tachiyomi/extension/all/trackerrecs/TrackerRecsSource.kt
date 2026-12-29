@@ -39,16 +39,23 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
     private val filterLists = HeldFilters { buildFilters(settings) }
 
     /** Kept here, as SharedPreferences only holds its listeners weakly. */
-    private val onSettingsChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> filterLists.update() }
+    private val onSettingsChanged = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        // Restoring a backup made before 1.6.17 brings the old key back
+        if (key == PrivateToken.OLD_KEY) PrivateToken.move(p)
+        filterLists.update()
+    }
 
     private val prefs: SharedPreferences by lazy {
         // The app stores source settings in "source_<id>". Looked up through the framework rather
         // than the app's DI container, which has changed between app versions.
-        appContext().getSharedPreferences("source_$id", 0).also { it.registerOnSharedPreferenceChangeListener(onSettingsChanged) }
+        appContext().getSharedPreferences("source_$id", 0).also {
+            PrivateToken.move(it)
+            it.registerOnSharedPreferenceChangeListener(onSettingsChanged)
+        }
     }
 
     private val settings = object : Settings {
-        override val mangaBakaToken get() = prefs.getString(KEY_TOKEN, "").orEmpty().trim()
+        override val mangaBakaToken get() = prefs.getString(PrivateToken.KEY, "").orEmpty().trim()
         override val aniListUser get() = prefs.getString(KEY_ANILIST_USER, "").orEmpty().trim()
         override val useMangaBaka get() = prefs.getBoolean(KEY_USE_MB, true)
         override val useAniList get() = prefs.getBoolean(KEY_USE_AL, true)
@@ -69,6 +76,12 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             minRating = prefs.getString(KEY_MIN_RATING, null)?.toIntOrNull(),
             minChapters = number(KEY_MIN_CHAPTERS),
         )
+    }
+
+    init {
+        // Opened right away, so the token is moved before the app's next automatic backup even if nobody opens
+        // this source. Must never stop the extension from loading.
+        runCatching { prefs }
     }
 
     private fun number(key: String): Int? = prefs.getString(key, "")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
@@ -266,12 +279,12 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         val accounts = group("Accounts")
 
         EditTextPreference(ctx).apply {
-            key = KEY_TOKEN
+            key = PrivateToken.KEY
             title = "MangaBaka personal access token"
-            summary = tokenSummary(prefs.getString(KEY_TOKEN, "").orEmpty())
+            summary = tokenSummary(prefs.getString(PrivateToken.KEY, "").orEmpty())
             dialogTitle = "MangaBaka token"
             dialogMessage = "mangabaka.org → Settings → Developer → Personal access tokens → New token. " +
-                "Starts with mb-. Stored only on this phone. Tokens expire after a year."
+                "Starts with mb-. Left out of backups unless you include sensitive settings. Tokens expire after a year."
             setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
             setOnPreferenceChangeListener { p, v ->
                 p.summary = tokenSummary(v as String)
@@ -475,7 +488,6 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         if (token.isBlank()) "Not set" else "Set ✓"
 
     companion object {
-        private const val KEY_TOKEN = "mangabaka_token"
         private const val KEY_ANILIST_USER = "anilist_user"
         private const val KEY_USE_MB = "use_mangabaka"
         private const val KEY_USE_AL = "use_anilist"
