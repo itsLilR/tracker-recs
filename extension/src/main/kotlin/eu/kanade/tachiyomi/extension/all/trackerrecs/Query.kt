@@ -168,5 +168,7 @@ interface Settings {
     /** Genres left out of every list and of the filter. */
     val neverShow: List<Genre> get() = emptyList()
     val defaults: Defaults get() = Defaults()
+    /** Whether For You picks seen on several days move down; see [Seen]. */
+    val sinkSeen: Boolean get() = true
     val seedCount: Int
 }

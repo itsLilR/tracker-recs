@@ -8,6 +8,8 @@ normal source (global search or Migrate).
 * **AniList** – community recommendations for what you're reading and have read
 * Both are merged: a title suggested by both ranks higher
 * Ranking uses the trackers' **community rating**, never your own scores
+* In Komikku, a title's related section shows similar series and what its readers also like
+* *For you* picks you've seen on 3 different days move down to make way for others (can be switched off)
 * Placeholder chapters (real numbers and release dates from MangaUpdates where known), so a title in your library can be migrated to a real source with read progress matched by chapter number
 * Content setting: choose which content ratings are shown
 * Says how fresh the *For you* picks are when it opens; Filter → *Refresh now* fetches new ones

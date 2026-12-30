@@ -39,6 +39,8 @@ class ForYouTest {
                 """{"results":[${(11..15).joinToString { """{"id":$it,"titles":[{"title":"T$it","language":"en"}],"media_type":"manga","published_year":20$it}""" }}],"pagination":{"next":null}}"""
             path.endsWith("/my/library") -> """{"data":[{"entry":{"series_id":15},"series":{"id":15}}],"pagination":{}}"""
             path.endsWith("/series/batch") -> """{"data":[${r.url.queryParameterValues("id").joinToString { all.getValue(it!!.toInt()) }}]}"""
+            path.endsWith("/source/anilist/13") -> """{"data":{"series":[${all[13]}]}}"""
+            path.endsWith("/similar") -> """{"data":[{"series":${all[13]}},{"series":${series(20, 39, "Action", 60)}}]}"""
             else -> """{"data":[${all[13]},${series(20, 39, "Action", 60)}],"pagination":{"next":null}}"""
         }
         val code = if (path.endsWith("/my/series/recommendations")) forYouStatus else 200
@@ -184,5 +186,30 @@ class ForYouTest {
     @Test fun badTokenIsShownNotHidden() {
         forYouStatus = 401
         assertThrows(AccountException::class.java) { titles(Query()) }
+    }
+
+    @Test fun picksSeenOnThreeDaysMoveDownUnlessSorted() {
+        var saved = ""
+        var day = 1L
+        val seen = Seen({ saved }, { saved = it }, { day })
+        fun open(s: Settings = settings, q: Query = Query()) =
+            Recommender(MangaBaka(mbHttp, s), AniList(Http({ client }, 0, "AniList"), s), s, seen)
+                .page(q, 1, pageSize = 1).first.map { it.title }
+        repeat(3) {
+            assertEquals(listOf("T11"), open())
+            day++
+        }
+        assertEquals(listOf("T12"), open())
+        assertEquals("switched off", listOf("T11"), open(object : Settings by settings { override val sinkSeen = false }))
+        assertEquals("a chosen sort is kept", listOf("T12"), open(q = Query(sort = "score_desc")))
+    }
+
+    @Test fun relatedTitlesFollowTheFiltersAndSayWhy() {
+        val r = recommender()
+        // 13 is the one opened, and is also in its own similar list
+        val recs = r.related("/al/13", Query(hideListed = false))
+        assertEquals(listOf("T20"), recs.map { it.title })
+        assertEquals("Similar to T13", r.why[recs.single().url])
+        assertTrue(r.related("/al/13", Query(hideListed = false, excludeGenres = listOf(action))).isEmpty())
     }
 }

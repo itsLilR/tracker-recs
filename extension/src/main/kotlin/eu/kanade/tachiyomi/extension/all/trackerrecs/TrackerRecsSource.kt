@@ -64,6 +64,7 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         override val hideListed get() = prefs.getBoolean(KEY_HIDE_LISTED, true)
         override val nsfwShow get() = NsfwShow.of(prefs.getString(KEY_NSFW_SHOW, null))
         override val neverShow get() = neverShown(neverIds())
+        override val sinkSeen get() = prefs.getBoolean(KEY_SINK_SEEN, true)
         override val seedCount get() = prefs.getString(KEY_SEEDS, "50")?.toIntOrNull() ?: 50
         override val defaults get() = Defaults(
             sort = prefs.getString(KEY_SORT, null) ?: Defaults().sort,
@@ -93,7 +94,13 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
     private val mangaBaka by lazy { MangaBaka(mangaBakaHttp, settings) }
     private val aniList by lazy { AniList(aniListHttp, settings) }
     private val mangaUpdates by lazy { MangaUpdates(Http({ client }, minIntervalMs = 1000, name = "MangaUpdates")) }
-    private val recommender by lazy { Recommender(mangaBaka, aniList, settings) }
+    private val seen by lazy {
+        Seen(
+            load = { prefs.getString(KEY_SEEN, "").orEmpty() },
+            save = { prefs.edit().putString(KEY_SEEN, it).apply() },
+        )
+    }
+    private val recommender by lazy { Recommender(mangaBaka, aniList, settings, seen) }
 
     // ------------------------------------------------------------------ browse
 
@@ -226,6 +233,17 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
 
     override fun getChapterUrl(chapter: SChapter): String =
         getMangaUrl(SManga.create().also { it.url = chapter.url.substringBefore("/c/") })
+
+    // ------------------------------------------------------------------ related titles (Komikku)
+
+    // Komikku's own additions to the source API; other apps never call them. Without these it looks
+    // for related titles by searching words from the title, which finds namesakes, not similar series.
+    override val supportsRelatedMangas get() = true
+    override val disableRelatedMangasBySearch get() = true
+
+    override suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> = io {
+        recommender.related(manga.url, defaultQuery(settings, ListMode.SIMILAR)).map { it.toSManga() }
+    }
 
     // ------------------------------------------------------------------ mapping
 
@@ -401,6 +419,14 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
             setOnPreferenceChangeListener(clear)
         }.also(picks::add)
 
+        SwitchPreferenceCompat(ctx).apply {
+            key = KEY_SINK_SEEN
+            title = "Move picks you keep seeing lower"
+            summary = "A For you pick shown on 3 different days makes way for others. It comes back after 2 weeks out of sight"
+            setDefaultValue(true)
+            setOnPreferenceChangeListener(clear)
+        }.also(picks::add)
+
         ListPreference(ctx).apply {
             key = KEY_SEEDS
             title = "AniList titles to base picks on"
@@ -497,6 +523,8 @@ class TrackerRecsSource : HttpSource(), ConfigurableSource {
         private const val KEY_NEVER_169 = "never_show"
         private const val KEY_TITLE_LANG = "title_language"
         private const val KEY_HIDE_LISTED = "hide_listed"
+        private const val KEY_SINK_SEEN = "sink_seen"
+        private const val KEY_SEEN = "seen_picks"
         private const val KEY_SEEDS = "anilist_seeds"
         private const val KEY_MESSAGES = "freshness_messages"
         private const val KEY_SORT = "default_sort"
