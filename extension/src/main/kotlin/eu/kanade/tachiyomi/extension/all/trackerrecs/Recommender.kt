@@ -21,6 +21,7 @@ internal class Recommender(
     private val mb: MangaBaka,
     private val al: AniList,
     private val settings: Settings,
+    private val seen: Seen? = null,
 ) {
     /**
      * [missing] = a tracker that failed and why, e.g. "AniList (timed out)". Its picks aren't in [recs].
@@ -61,6 +62,7 @@ internal class Recommender(
         }.recs
         val from = (page - 1) * pageSize
         val picks = all.drop(from).take(pageSize)
+        if (q.mode == ListMode.FOR_YOU && q.sort == BEST_MATCH) seen?.record(picks.map { it.url })
         // Personal picks are a short list, and strict filters make it shorter. Once it runs out, carry
         // on with everything on MangaBaka that matches the same filters.
         if (q.mode == ListMode.FOR_YOU && q.useMangaBaka && settings.useMangaBaka) {
@@ -139,7 +141,10 @@ internal class Recommender(
             }.onFailure { if (it is AccountException) throw it else errors["AniList"] = it }
         }
         if (pool.isEmpty() && errors.isNotEmpty()) throw errors.values.first()
-        return Result(pool.ranked(q, bothActive = useMb && useAl, liked = liked), errors.entries.firstOrNull()?.let { "${it.key} (${reasonOf(it.value)})" })
+        var ranked = pool.ranked(q, bothActive = useMb && useAl, liked = liked)
+        // Only "Best match" is our own order; a sort the user picked stays as picked
+        if (q.sort == BEST_MATCH && settings.sinkSeen) seen?.let { ranked = it.sink(ranked) }
+        return Result(ranked, errors.entries.firstOrNull()?.let { "${it.key} (${reasonOf(it.value)})" })
     }
 
     /**
@@ -205,6 +210,10 @@ internal class Recommender(
     private fun similar(q: Query): Result {
         if (q.text.isBlank()) throw ApiException("Type a title in the search box to find similar series.")
         val seed = mb.findByTitle(q.text) ?: throw ApiException("No series found for \"${q.text}\".")
+        return similarTo(seed, q)
+    }
+
+    private fun similarTo(seed: Rec, q: Query, explain: Boolean = true): Result {
         val pool = Pool()
         seed.mbId?.let { pool.excludeMb += it }
         seed.alId?.let { pool.excludeAl += it }
@@ -214,7 +223,27 @@ internal class Recommender(
         val useAl = q.useAniList && settings.useAniList && seed.alId != null
         if (useMb) seed.mbId?.let { id -> mb.related(id, q).forEach { it.because += seed.title; pool.add(it) } }
         if (useAl) runCatching { addAniListRecs(pool, listOf(seed.alId!! to seed.title)) }
-        return Result(pool.ranked(q, bothActive = useMb && useAl))
+        return Result(pool.ranked(q, bothActive = useMb && useAl, explain = explain))
+    }
+
+    // ------------------------------------------------------------------ Related to an opened title
+
+    /** Titles like the one at [url], for the app's related section. [q] carries the content and default filters. */
+    fun related(url: String, q: Query): List<Rec> {
+        val asked = q.copy(mode = ListMode.SIMILAR, sort = BEST_MATCH, text = url)
+        return cached(asked) {
+            val id = url.substringAfterLast('/').toInt()
+            val seed = if (url.startsWith("/al/")) {
+                mb.byAniList(id)?.also { it.alId = id } ?: Rec(alId = id)
+            } else {
+                mb.series(id)
+            }
+            // Not "Because you read": the opened title may be one the user has never read
+            similarTo(seed, asked, explain = false).also { result ->
+                val reason = if (seed.title.isBlank()) "Similar title" else "Similar to ${seed.title}"
+                result.recs.forEach { why.putIfAbsent(it.url, reason) }
+            }
+        }.recs.take(RELATED_MAX)
     }
 
     private fun addAniListRecs(pool: Pool, seeds: List<Pair<Int, String>>) = addAniListRecs(pool::add, seeds)
@@ -302,7 +331,7 @@ internal class Recommender(
         }
 
         /** With [liked] titles, picks sharing their tags move up. */
-        fun ranked(q: Query, bothActive: Boolean, liked: List<Rec> = emptyList()): List<Rec> {
+        fun ranked(q: Query, bothActive: Boolean, liked: List<Rec> = emptyList(), explain: Boolean = true): List<Rec> {
             // Chapter counts are checked last, once the best picks without one have been looked up
             val unique = byKey.values.distinct()
                 .filterNot(::excludes)
@@ -319,7 +348,7 @@ internal class Recommender(
                 r.score = base * (0.55 + 0.45 * community)
                 taste[r]?.let { r.score = (r.score + 0.6 * it) * (1.0 + 0.1 * (r.because.size - 1).coerceIn(0, 4)) }
             }
-            return order(enoughChapters(unique.sortedByDescending { it.score }, q), q.sort).onEach { why[it.url] = Description.because(it) }
+            return order(enoughChapters(unique.sortedByDescending { it.score }, q), q.sort).onEach { if (explain) why[it.url] = Description.because(it) }
         }
     }
 
@@ -337,6 +366,8 @@ internal class Recommender(
     }
 
     companion object {
+        private const val BEST_MATCH = "relevance_desc"
+        private const val RELATED_MAX = 30
         private const val CACHE_MS = 30 * 60 * 1000L
         private const val TREND_MAX = 400
         private const val DAY_MS = 24 * 60 * 60 * 1000L

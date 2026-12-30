@@ -19,4 +19,10 @@ abstract class HttpSource : CatalogueSource {
     protected open fun headersBuilder(): Headers.Builder = throw Exception("Stub!")
     open fun getMangaUrl(manga: SManga): String = throw Exception("Stub!")
     open fun getChapterUrl(chapter: SChapter): String = throw Exception("Stub!")
+
+    // Komikku only, not part of lib 1.6 elsewhere: overriding is safe (other apps just never call them),
+    // calling them or `super` is not.
+    open val supportsRelatedMangas: Boolean get() = throw Exception("Stub!")
+    open val disableRelatedMangasBySearch: Boolean get() = throw Exception("Stub!")
+    open suspend fun fetchRelatedMangaList(manga: SManga): List<SManga> = throw Exception("Stub!")
 }

@@ -7,6 +7,9 @@ Only members that exist in lib 1.6 are declared, so the extension cannot call an
 on 1.6 lacks. Members marked `@since tachiyomix 1.7` (SManga.genres, trackers, banner, …) are
 deliberately left out until the apps ship 1.7.
 
+One exception: `HttpSource` also declares Komikku's related-titles members. The extension only
+overrides them, so apps without them are unaffected.
+
 When a new lib version ships: update these files from Mihon's `source-api` at the release tag,
 bump `extLib` in `extension/build.gradle.kts`, and fix whatever `TrackerRecsSource.kt` no longer
 compiles against. The rest of the code never touches this API.
